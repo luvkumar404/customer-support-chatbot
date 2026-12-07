@@ -1,0 +1,10 @@
+node_modules
+.npm-cache
+.next
+package-lock.json
+src/generated
+playwright-report
+test-results
+coverage
+PRD.md
+next-env.d.ts
