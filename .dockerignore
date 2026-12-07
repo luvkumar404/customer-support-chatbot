@@ -1,4 +1,6 @@
 node_modules
+src/generated
+*.tsbuildinfo
 .npm-cache
 .next
 .git

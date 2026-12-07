@@ -8,10 +8,10 @@ export function getPrisma() {
   if (!globalDb.prisma) {
     const adapter = new PrismaPg({
       connectionString: getEnv().DATABASE_URL,
-      connectionTimeoutMillis: 2000,
-      query_timeout: 2000,
+      connectionTimeoutMillis: 5000,
+      query_timeout: 10000,
     });
-    globalDb.prisma = new PrismaClient({ adapter, log: ["error"] });
+    globalDb.prisma = new PrismaClient({ adapter, log: [] });
   }
   return globalDb.prisma;
 }

@@ -201,6 +201,9 @@ test("two organizations stay isolated; live role changes and removal gate APIs a
     const agent = await current(agentContext.request);
     expect(agent.organization.role).toBe("AGENT");
     expect((await agentContext.request.get("/api/agents")).status()).toBe(403);
+    expect(
+      (await agentContext.request.get("/api/knowledge-base")).status(),
+    ).toBe(403);
     expect((await agentContext.request.get("/api/invitations")).status()).toBe(
       403,
     );

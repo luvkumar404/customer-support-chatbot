@@ -13,6 +13,12 @@ FROM dependencies AS builder
 COPY . .
 RUN npm run build
 
+FROM dependencies AS worker
+COPY . .
+ENV NODE_ENV=production
+USER node
+CMD ["node", "--import", "tsx", "src/server/workers/index.ts"]
+
 FROM base AS runner
 ENV NODE_ENV=production
 COPY --from=builder --chown=node:node /app/.next/standalone ./

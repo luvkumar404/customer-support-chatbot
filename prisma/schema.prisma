@@ -14,15 +14,84 @@ enum Role {
 }
 
 model Organization {
-  id          String       @id @default(cuid())
-  name        String
-  slug        String       @unique
-  widgetKey   String       @unique @default(uuid())
-  settings    Json         @default("{}")
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
-  memberships Membership[]
-  invitations Invitation[]
+  id               String            @id @default(cuid())
+  name             String
+  slug             String            @unique
+  widgetKey        String            @unique @default(uuid())
+  settings         Json              @default("{}")
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  memberships      Membership[]
+  invitations      Invitation[]
+  knowledgeSources KnowledgeSource[]
+}
+
+enum KnowledgeSourceType {
+  UPLOAD
+  TEXT
+}
+
+enum KnowledgeStatus {
+  PENDING
+  PROCESSING
+  READY
+  FAILED
+  DELETING
+}
+
+enum DocumentFormat {
+  PDF
+  DOCX
+  TXT
+  MD
+}
+
+model KnowledgeSource {
+  id                String              @id @default(cuid())
+  organizationId    String
+  type              KnowledgeSourceType
+  title             String
+  fileName          String?
+  format            DocumentFormat
+  mimeType          String
+  byteSize          Int
+  s3Key             String              @unique
+  uploadKey         String?             @unique
+  uploadExpiresAt   DateTime?
+  uploadCompletedAt DateTime?
+  status            KnowledgeStatus     @default(PENDING)
+  generation        Int                 @default(0)
+  attempts          Int                 @default(0)
+  error             String?
+  chunkCount        Int                 @default(0)
+  tokenCount        Int                 @default(0)
+  embeddingModel    String?
+  lastDispatchedAt  DateTime?
+  deletedAt         DateTime?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  organization      Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  chunks            Chunk[]
+
+  @@unique([id, organizationId])
+  @@index([organizationId])
+  @@index([status, lastDispatchedAt])
+}
+
+model Chunk {
+  id             String                      @id @default(cuid())
+  organizationId String
+  sourceId       String
+  generation     Int
+  position       Int
+  content        String
+  tokenCount     Int
+  embedding      Unsupported("vector(1536)")
+  metadata       Json
+  source         KnowledgeSource             @relation(fields: [sourceId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@unique([sourceId, position])
+  @@index([organizationId])
 }
 
 model User {

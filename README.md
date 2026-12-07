@@ -2,7 +2,7 @@
 
 A modular Next.js application for AI and human customer support, built in the gated phases described in [PRD.md](PRD.md).
 
-**Current scope: Phases 0 and 1.** The app supports Auth.js credentials sessions, registration with an owner organization, a protected dashboard, team invitations, role management, organization switching, and workspace settings. Knowledge ingestion, AI chat, the embed widget, sockets, workers, tickets, and analytics are upcoming phases.
+**Current scope: Phases 0–2.** The app supports authentication, tenant-isolated workspaces, invitations and roles, plus a knowledge base with direct document uploads, pasted text, background extraction, token-aware chunking, and OpenAI embeddings stored in pgvector. AI answers, the chat widget, live human handoff, tickets, and analytics are upcoming phases.
 
 ## Local stack
 
@@ -19,7 +19,9 @@ Paste the generated value into `AUTH_SECRET` in `.env`, then start the stack:
 docker compose up --build
 ```
 
-Open <http://localhost:3000> and create a workspace. Compose starts PostgreSQL 17 with pgvector, Redis, a one-shot migration service, and the application. Database credentials are for development only. Ports bind to localhost, and named volumes preserve data between runs. `/setup` retains the infrastructure status page; `/api/health` remains public for health monitoring.
+Set `OPENAI_API_KEY` in `.env` for live document embeddings, then open <http://localhost:3000> and create a workspace. Compose starts PostgreSQL with pgvector, Redis, RustFS (local S3-compatible storage), the application, and an independent BullMQ worker. One-shot services apply migrations and initialize the local bucket. Database and object-store credentials are for development only; published ports bind to localhost and named volumes preserve data. `/setup` retains the infrastructure status page; `/api/health` remains public for health monitoring.
+
+The local storage API is at port 9000 and its console is at <http://localhost:9001>. Native app/worker code uses `S3_ENDPOINT`; upload URLs use `S3_PUBLIC_ENDPOINT`, which must be reachable from the browser. Changing `.env` requires recreating app and worker containers: `docker compose up -d app worker`. Without an OpenAI key, the dashboard displays a configuration notice and processing fails with a message explaining how to configure it; no synthetic embeddings are used in the application.
 
 ```sh
 docker compose ps
@@ -38,12 +40,15 @@ Requires Node.js 22.12+ and npm. On Windows PowerShell with script execution dis
 cp .env.example .env
 # Set AUTH_SECRET using the generation command above.
 npm ci
-docker compose up -d postgres redis
+docker compose up -d postgres redis storage
 npm run db:deploy
+npm run storage:init
 npm run dev
 ```
 
 On PowerShell, copy configuration with `Copy-Item .env.example .env`.
+
+Run `npm run worker` in a second terminal for background processing. The worker serves `/health` on port 3002 and shuts down gracefully on SIGTERM/SIGINT. The local storage initialization command is restricted to local endpoints; it is not an AWS bucket provisioning command.
 
 ## Checks
 
@@ -64,7 +69,11 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Playwright starts the production build on port 3100, separate from the normal app on port 3000. It tests signup/login/logout, settings, cross-tenant API access, invitations, role changes without reauthentication, member removal, and organization switching. Integration and browser tests create uniquely named fixtures and delete only their own fixtures. SMTP is disabled for tests. GitHub Actions runs these checks against disposable pgvector and Redis services on pushes to main and pull requests.
+Playwright starts the production build on port 3100, an independent worker, and an isolated HTTP embedding fixture. It covers authentication, invitations, role changes, tenant isolation, PDF upload → READY, reprocessing, failures, pasted text, and deletion. Integration tests use real S3-compatible storage, Redis/BullMQ, and PostgreSQL, with only the embedding HTTP provider replaced. SMTP is disabled and no automated test sends data to OpenAI.
+
+Integration and browser test commands automatically create and migrate a separate local database with an `_test` suffix. Set `TEST_DATABASE_URL` explicitly for remote test servers; it must differ from the application database. This isolates the background outbox from live workspace documents. Fixtures have unique IDs and cleanup removes only their own data and objects. Run integration and browser suites sequentially. GitHub Actions provisions disposable database, Redis, and storage services.
+
+To verify the actual provider, start the normal worker with a real OpenAI key and run `npm run verify:ingestion`. This opt-in command uploads one synthetic PDF to the application database, waits for READY, checks stored vectors, and removes its temporary organization and objects. It uses the configured provider and may incur a small embedding charge.
 
 ## Configuration
 
@@ -79,6 +88,24 @@ Playwright starts the production build on port 3100, separate from the normal ap
 | `EMAIL_FROM`   | Sender email address, required when SMTP is configured                                               |
 
 Environment validation is lazy so builds do not require live infrastructure. Runtime failures expose field names only. Never commit secrets or `.env` files.
+
+Knowledge configuration is validated separately at runtime:
+
+| Variable                                                          | Purpose                                                                                             |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `S3_BUCKET`, `S3_REGION`                                          | Knowledge bucket and AWS region                                                                     |
+| `S3_ENDPOINT`, `S3_PUBLIC_ENDPOINT`                               | Internal and browser-facing S3-compatible URLs; omit both for AWS S3                                |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | Optional explicit credentials; otherwise use the AWS credential chain/IAM role                      |
+| `OPENAI_API_KEY`                                                  | Required for live embeddings                                                                        |
+| `OPENAI_BASE_URL`                                                 | Defaults to `https://api.openai.com/v1`; test endpoints are only configured in test processes       |
+| `EMBEDDING_MODEL`                                                 | `text-embedding-3-small` (default) or `text-embedding-3-large`, always requested at 1536 dimensions |
+| `MAX_UPLOAD_MB`                                                   | Upload cap, default 20 MB                                                                           |
+| `MAX_SOURCE_CHUNKS`                                               | Processing cap, default 1000 passages per source                                                    |
+| `WORKER_CONCURRENCY`, `WORKER_PORT`                               | Defaults: 2 jobs, health port 3002                                                                  |
+| `QUEUE_PREFIX`                                                    | Redis namespace; defaults to `relay`; tests use isolated namespaces                                 |
+| `TEST_DATABASE_URL`                                               | Optional isolated database for integration/browser tests                                            |
+
+The Compose storage settings target the local RustFS service. For AWS deployment, replace the app/worker S3 environment with your bucket/region and IAM credentials, remove endpoint overrides, and omit local storage services. Configure bucket CORS for the application origin, `PUT`, and the `content-type` and `x-amz-checksum-sha256` headers. Keep the bucket private and configure a one-day lifecycle expiration on `uploads/` for abandoned/replayed staging uploads. The server needs bucket health access and object read/write/delete access to its knowledge and staging prefixes. Application secrets are runtime environment values and are not baked into images.
 
 Prisma's configuration dependency is overridden to Effect 3.22.1 to address [GHSA-7589-6fvf-x4pw](https://github.com/advisories/GHSA-7589-6fvf-x4pw). Review this override when upgrading Prisma.
 
@@ -95,6 +122,7 @@ Tenant context comes from the authenticated session. The server re-reads the sel
 | View workspace overview                      | Yes   | Yes   | Yes   |
 | View team, invite agents, revoke invitations | Yes   | Yes   | No    |
 | Update organization settings                 | Yes   | Yes   | No    |
+| Manage knowledge sources                     | Yes   | Yes   | No    |
 | Change agent/admin roles                     | Yes   | No    | No    |
 | Remove agents                                | Yes   | Yes   | No    |
 | Remove admins                                | Yes   | No    | No    |
@@ -119,6 +147,26 @@ All application mutations require a matching `Origin` header and JSON input wher
 | `/api/invitations/:invitationId` | DELETE        | Revoke an invitation                                   |
 | `/api/invitations/accept`        | POST          | Accept a token as an existing or new user              |
 
+## Knowledge ingestion
+
+Use **Knowledge base** to upload PDF, DOCX, UTF-8 TXT/MD, or paste text. Uploads go directly to storage using a five-minute presigned PUT URL. The object key, content type, byte count, and SHA-256 checksum are signed. Completion verifies size/type and copies the staging object into a final key before scheduling ingestion; the browser can never overwrite the final object using its upload URL.
+
+The worker fetches the object, validates and extracts text, creates roughly 650-token passages with 85-token overlap, calls the embedding provider in batches, and atomically writes chunks plus READY status. Markdown headings are preserved in passage context. PDF extraction supports up to 500 pages; scanned/image-only PDFs require OCR first. DOCX archives are checked for encryption, entry count, and decompression limits before extraction. Pasted text is capped at 100,000 characters; extracted content and chunk counts are bounded before sending to the provider.
+
+Temporary failures retry up to four times with exponential backoff. Invalid/password-protected documents and credential/configuration errors fail without pointless retries. Errors shown in the UI are sanitized; neither document text nor provider response bodies enter logs. Failed jobs remain in BullMQ for diagnosis, and admins can re-process sources manually.
+
+PostgreSQL source rows also act as a durable dispatch outbox, reconciled every five seconds. Redis outages do not lose completed uploads. Each job carries an organization, source ID, and generation; row locks and generation checks prevent stale workers from publishing after reprocessing or deletion. Duplicate completion is idempotent. Deletion removes chunks immediately, then a retried background job removes both storage objects and the source row. Incomplete uploads expire after one day. HNSW's cosine index is maintained in SQL migration `20261207020000_knowledge_ingestion` because Prisma does not model this vector index.
+
+| Knowledge API                             | Method    | Purpose                                              |
+| ----------------------------------------- | --------- | ---------------------------------------------------- |
+| `/api/knowledge-base`                     | GET, POST | List sources and limits; create a pasted-text source |
+| `/api/knowledge-base/uploads`             | POST      | Create an upload slot and return its signed URL      |
+| `/api/knowledge-base/:sourceId/complete`  | POST      | Verify an upload and queue ingestion                 |
+| `/api/knowledge-base/:sourceId/reprocess` | POST      | Re-process a ready/failed source                     |
+| `/api/knowledge-base/:sourceId`           | DELETE    | Remove passages and queue object cleanup             |
+
+Knowledge APIs and pages require OWNER or ADMIN. Tenant IDs and object keys are always derived on the server. Unknown resources in another tenant return 404. The UI shows the latest 200 sources and refreshes their status while the page is open.
+
 ## Architecture
 
 - `src/app`: pages and thin REST Route Handlers.
@@ -133,4 +181,4 @@ Providers, RAG modules, queues, workers, and the Socket.IO process are reserved 
 
 ## Phase gate
 
-Before Phase 2, require passing RBAC, cross-tenant database/API tests, and the browser suite. Phase 2 introduces knowledge ingestion and background processing. This development stack is not a production deployment; account recovery, email ownership verification for self-registered owners, production proxying, TLS, backups, and EC2 delivery remain future work.
+Before Phase 3, verify PDF upload → READY with stored 1536-dimensional vectors, passing tenant/RBAC tests, and the browser suite. Phase 3 introduces retrieval, grounded AI answers, streaming, and provider fallback. This development stack is not a production deployment; account recovery, email ownership verification for self-registered owners, production proxying, TLS, backups, and EC2 delivery remain future work.

@@ -17,6 +17,7 @@ export function assertSameOrigin(request: Request) {
 export async function readJson<T>(
   request: Request,
   schema: z.ZodType<T>,
+  maxBytes = 16384,
 ): Promise<T> {
   if (!request.headers.get("content-type")?.startsWith("application/json"))
     throw new AppError(415, "Send JSON content.");
@@ -28,7 +29,7 @@ export async function readJson<T>(
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > 16384) {
+    if (size > maxBytes) {
       await reader.cancel();
       throw new AppError(413, "Request body is too large.");
     }

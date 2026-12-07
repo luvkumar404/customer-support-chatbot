@@ -9,6 +9,7 @@ export const permissions = {
   "members:remove": ["OWNER", "ADMIN"],
   "members:role": ["OWNER"],
   "invitations:manage": ["OWNER", "ADMIN"],
+  "knowledge:manage": ["OWNER", "ADMIN"],
 } as const satisfies Record<string, readonly Role[]>;
 
 export type Action = keyof typeof permissions;

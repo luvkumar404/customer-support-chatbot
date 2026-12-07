@@ -1,5 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 import "dotenv/config";
+import { testDatabaseUrl } from "./tests/helpers/test-database.mjs";
+process.env.DATABASE_URL = testDatabaseUrl();
 
 const baseURL = "http://127.0.0.1:3100";
 
@@ -14,7 +16,7 @@ export default defineConfig({
   use: { baseURL, trace: "retain-on-failure", actionTimeout: 20000 },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
-    command: "npm run start -- --hostname 127.0.0.1 --port 3100",
+    command: "node tests/helpers/e2e-server.mjs",
     url: baseURL,
     env: { AUTH_URL: baseURL, SMTP_URL: "", EMAIL_FROM: "" },
     reuseExistingServer: false,

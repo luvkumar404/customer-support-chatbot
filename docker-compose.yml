@@ -3,6 +3,20 @@ name: customer-support-platform
 x-database-env: &database-env
   DATABASE_URL: postgresql://support:support@postgres:5432/support?schema=public
 
+x-knowledge-env: &knowledge-env
+  S3_BUCKET: ${S3_BUCKET:-relay-knowledge}
+  S3_REGION: us-east-1
+  S3_ENDPOINT: http://storage:9000
+  S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:9000}
+  AWS_ACCESS_KEY_ID: relay-local
+  AWS_SECRET_ACCESS_KEY: relay-local-storage-password
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+  EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
+  MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-20}
+  MAX_SOURCE_CHUNKS: ${MAX_SOURCE_CHUNKS:-1000}
+  QUEUE_PREFIX: relay
+
 services:
   postgres:
     image: pgvector/pgvector:pg17
@@ -35,6 +49,39 @@ services:
       retries: 20
     restart: unless-stopped
 
+  storage:
+    image: rustfs/rustfs:1.0.7
+    command: ["/data"]
+    environment:
+      RUSTFS_ACCESS_KEY: relay-local
+      RUSTFS_SECRET_KEY: relay-local-storage-password
+      RUSTFS_ADDRESS: :9000
+      RUSTFS_CONSOLE_ADDRESS: :9001
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_CORS_ALLOWED_ORIGINS: http://localhost:3000,http://127.0.0.1:3000,http://127.0.0.1:3100
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - storage_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  storage-init:
+    build:
+      context: .
+      target: worker
+    environment: *knowledge-env
+    command: ["npm", "run", "storage:init"]
+    depends_on:
+      storage:
+        condition: service_healthy
+    restart: "no"
+
   migrate:
     build:
       context: .
@@ -53,7 +100,7 @@ services:
     ports:
       - "127.0.0.1:3000:3000"
     environment:
-      <<: *database-env
+      <<: [*database-env, *knowledge-env]
       REDIS_URL: redis://redis:6379
       LOG_LEVEL: info
       AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET in .env before starting the app}
@@ -65,6 +112,8 @@ services:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
+      storage-init:
+        condition: service_completed_successfully
     healthcheck:
       test:
         [
@@ -79,6 +128,39 @@ services:
       retries: 3
     restart: unless-stopped
 
+  worker:
+    build:
+      context: .
+      target: worker
+    command: ["node", "--import", "tsx", "src/server/workers/index.ts"]
+    environment:
+      <<: [*database-env, *knowledge-env]
+      REDIS_URL: redis://redis:6379
+      WORKER_PORT: 3002
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      storage-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3002/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 10s
+      start_period: 20s
+      retries: 3
+    stop_grace_period: 35s
+    restart: unless-stopped
+
 volumes:
   postgres_data:
   redis_data:
+  storage_data:

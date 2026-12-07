@@ -17,6 +17,15 @@ export function DashboardNav({ role }: { role: Role }) {
   const pathname = usePathname();
   const links = [
     { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
+    ...(can(role, "knowledge:manage")
+      ? [
+          {
+            href: "/dashboard/knowledge-base",
+            label: "Knowledge base",
+            icon: BookOpen,
+          },
+        ]
+      : []),
     ...(can(role, "members:read")
       ? [{ href: "/dashboard/agents", label: "Team", icon: Users }]
       : []),
@@ -48,7 +57,6 @@ export function DashboardNav({ role }: { role: Role }) {
       </div>
       {[
         { label: "Conversations", icon: MessageSquare },
-        { label: "Knowledge base", icon: BookOpen },
         { label: "Tickets", icon: Ticket },
         { label: "Analytics", icon: BarChart3 },
       ].map(({ label, icon: Icon }) => (
