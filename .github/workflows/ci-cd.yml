@@ -1,4 +1,4 @@
-name: Foundation checks
+name: Application checks
 on:
   pull_request:
   push:
@@ -31,6 +31,8 @@ jobs:
       DATABASE_URL: postgresql://support:support@localhost:5432/support?schema=public
       REDIS_URL: redis://localhost:6379
       NEXT_TELEMETRY_DISABLED: "1"
+      AUTH_SECRET: ci-only-secret-for-disposable-tests-123456789
+      AUTH_URL: http://127.0.0.1:3000
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -43,6 +45,7 @@ jobs:
       - run: npm test
       - run: npm run format:check
       - run: npm run db:deploy
+      - run: npm run test:integration
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e

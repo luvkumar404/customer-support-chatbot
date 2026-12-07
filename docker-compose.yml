@@ -56,6 +56,10 @@ services:
       <<: *database-env
       REDIS_URL: redis://redis:6379
       LOG_LEVEL: info
+      AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET in .env before starting the app}
+      AUTH_URL: ${AUTH_URL:-http://localhost:3000}
+      SMTP_URL: ${SMTP_URL:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
     depends_on:
       migrate:
         condition: service_completed_successfully

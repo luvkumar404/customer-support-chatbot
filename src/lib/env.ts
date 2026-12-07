@@ -19,6 +19,32 @@ export const envSchema = z.object({
 });
 
 export type Env = z.infer<typeof envSchema>;
+export const authEnvSchema = z
+  .object({
+    AUTH_SECRET: z.string().min(32),
+    AUTH_URL: z.url(),
+    SMTP_URL: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.url().optional(),
+    ),
+    EMAIL_FROM: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.email().optional(),
+    ),
+  })
+  .refine((value) => !value.SMTP_URL || !!value.EMAIL_FROM, {
+    path: ["EMAIL_FROM"],
+    message: "Required with SMTP_URL",
+  });
+
+export function getAuthEnv() {
+  const result = authEnvSchema.safeParse(process.env);
+  if (!result.success)
+    throw new Error(
+      `Invalid authentication environment: ${result.error.issues.map((issue) => issue.path.join(".")).join(", ")}. See .env.example.`,
+    );
+  return result.data;
+}
 let cached: Env | undefined;
 
 // Lazy validation lets Next.js compile without contacting runtime infrastructure.

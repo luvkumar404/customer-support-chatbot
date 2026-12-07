@@ -4,7 +4,7 @@ test("foundation page shows real infrastructure health", async ({
   page,
   request,
 }) => {
-  await page.goto("/");
+  await page.goto("/setup");
   await expect(
     page.getByRole("heading", { name: "Great support starts here." }),
   ).toBeVisible();
