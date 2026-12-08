@@ -16,6 +16,9 @@ import { ChatRepository } from "@/server/repositories/chat.repository";
 import { prepareConversation } from "@/server/services/chat.service";
 import type { Actor } from "@/types/auth";
 import type { Prisma } from "@/generated/prisma/client";
+import { LiveRepository } from "@/server/repositories/live.repository";
+import { IngestionError } from "@/server/rag/errors";
+import { chatSchema } from "@/schemas/chat";
 
 function settingsFromJson(settings: Prisma.JsonValue) {
   const result = widgetSettingsSchema.safeParse(
@@ -118,16 +121,40 @@ export async function prepareWidgetChat(
   signal: AbortSignal,
 ) {
   const claims = await authenticateWidget(token);
-  const events = await prepareConversation(
-    new ChatRepository(claims.organizationId),
-    { customerId: claims.customerId },
-    input,
-    signal,
-  );
+  const parsed = chatSchema.parse(input);
+  let events;
+  try {
+    events = await prepareConversation(
+      new ChatRepository(claims.organizationId),
+      { customerId: claims.customerId },
+      parsed,
+      signal,
+    );
+  } catch (error) {
+    if (
+      !signal.aborted &&
+      error instanceof IngestionError &&
+      parsed.conversationId
+    )
+      await new LiveRepository(claims.organizationId)
+        .failure(claims.customerId, parsed.conversationId)
+        .catch(() => {});
+    throw error;
+  }
   // The public surface exposes cited titles, not entire private reference passages.
   return (async function* () {
+    let id: string | undefined;
     try {
       for await (const event of events) {
+        if (event.type === "meta") id = event.conversationId;
+        if (event.type === "done" && event.handoffSuggested && id)
+          await new LiveRepository(claims.organizationId)
+            .handoff(claims.customerId, id, "low_confidence")
+            .catch(() => {});
+        if (event.type === "error" && id)
+          await new LiveRepository(claims.organizationId)
+            .failure(claims.customerId, id)
+            .catch(() => {});
         yield "sources" in event
           ? {
               ...event,
@@ -150,6 +177,14 @@ export async function widgetHistory(token: string, conversationId: string) {
     { customerId: claims.customerId },
   );
   return {
+    conversation: {
+      id: history.conversation.id,
+      status: history.conversation.status,
+      assignedAgentId: history.conversation.assignedAgentId,
+      handoffAt: history.conversation.handoffAt?.toISOString() ?? null,
+      updatedAt: history.conversation.updatedAt.toISOString(),
+      ticketId: null,
+    },
     messages: history.messages.map((m) => ({
       id: m.id,
       role: m.role,

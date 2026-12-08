@@ -11,6 +11,7 @@ export const permissions = {
   "invitations:manage": ["OWNER", "ADMIN"],
   "knowledge:manage": ["OWNER", "ADMIN"],
   "chat:test": ["OWNER", "ADMIN"],
+  "conversations:manage": ["OWNER", "ADMIN", "AGENT"],
 } as const satisfies Record<string, readonly Role[]>;
 
 export type Action = keyof typeof permissions;

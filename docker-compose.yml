@@ -122,6 +122,7 @@ services:
       WIDGET_RATE_WINDOW_SECONDS: ${WIDGET_RATE_WINDOW_SECONDS:-60}
       WIDGET_RATE_PREFIX: ${WIDGET_RATE_PREFIX:-relay-widget}
       WIDGET_TRUST_PROXY: ${WIDGET_TRUST_PROXY:-false}
+      SOCKET_PUBLIC_URL: ${SOCKET_PUBLIC_URL:-http://localhost:3001}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -141,6 +142,47 @@ services:
       timeout: 10s
       start_period: 20s
       retries: 3
+    restart: unless-stopped
+
+  websocket:
+    build:
+      context: .
+      target: worker
+    command: ["node", "--import", "tsx", "src/server/websocket/index.ts"]
+    ports:
+      - "127.0.0.1:3001:3001"
+    environment:
+      <<: *database-env
+      REDIS_URL: redis://redis:6379
+      AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET in .env before starting the app}
+      AUTH_URL: ${AUTH_URL:-http://localhost:3000}
+      SOCKET_PORT: 3001
+      SOCKET_HOST: 0.0.0.0
+      SOCKET_PUBLIC_URL: ${SOCKET_PUBLIC_URL:-http://localhost:3001}
+      SOCKET_REDIS_PREFIX: ${SOCKET_REDIS_PREFIX:-relay-live}
+      WIDGET_RATE_PREFIX: ${WIDGET_RATE_PREFIX:-relay-widget}
+      WIDGET_CHAT_LIMIT: ${WIDGET_CHAT_LIMIT:-20}
+      WIDGET_READ_LIMIT: ${WIDGET_READ_LIMIT:-60}
+      WIDGET_RATE_WINDOW_SECONDS: ${WIDGET_RATE_WINDOW_SECONDS:-60}
+      WIDGET_TRUST_PROXY: ${WIDGET_TRUST_PROXY:-false}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 10s
+      start_period: 20s
+      retries: 3
+    stop_grace_period: 20s
     restart: unless-stopped
 
   worker:

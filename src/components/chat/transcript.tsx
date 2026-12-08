@@ -35,7 +35,13 @@ export function ChatTranscript({
           className={`rounded-xl p-4 ${m.role === "CUSTOMER" ? "ml-6 bg-muted" : "mr-4 border bg-white"}`}
         >
           <p className="mb-2 text-xs font-semibold text-muted-foreground">
-            {m.role === "CUSTOMER" ? "You" : "Assistant"}
+            {m.role === "CUSTOMER"
+              ? "Customer"
+              : m.role === "AGENT"
+                ? "Support agent"
+                : m.role === "SYSTEM"
+                  ? "Conversation update"
+                  : "Assistant"}
           </p>
           <p className="whitespace-pre-wrap break-words text-sm leading-6">
             {m.content || "Finding an answer..."}

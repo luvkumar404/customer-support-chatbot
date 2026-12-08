@@ -2,7 +2,7 @@
 
 A modular Next.js application for AI and human customer support, built in the gated phases described in [PRD.md](PRD.md).
 
-**Current scope: Phases 0–4.** The app supports authentication, tenant-isolated workspaces, invitations and roles, knowledge ingestion, grounded streaming chat with provider fallback, and an embeddable website widget with returning-customer sessions and rate limits. Live human handoff, tickets, and analytics are upcoming phases.
+**Current scope: Phases 0–5.** The app supports authentication, tenant-isolated workspaces, knowledge ingestion, grounded streaming AI chat, the embeddable widget, and live human handoff with an agent inbox, presence, typing, capacity-aware assignment, and automatic offline ticket records. The full ticket workspace and analytics are upcoming phases.
 
 ## Local stack
 
@@ -48,7 +48,7 @@ npm run dev
 
 On PowerShell, copy configuration with `Copy-Item .env.example .env`.
 
-Run `npm run worker` in a second terminal for background processing. The worker serves `/health` on port 3002 and shuts down gracefully on SIGTERM/SIGINT. The local storage initialization command is restricted to local endpoints; it is not an AWS bucket provisioning command.
+Run `npm run worker` in a second terminal for background processing and `npm run websocket` in a third terminal for live messaging. Worker health is at `http://localhost:3002/health`; Socket.IO health is at `http://localhost:3001/health`. Both processes shut down on SIGTERM/SIGINT. Compose starts its own `websocket` service. The local storage initialization command is restricted to local endpoints; it is not an AWS bucket provisioning command.
 
 ## Checks
 
@@ -171,7 +171,7 @@ Knowledge APIs and pages require OWNER or ADMIN. Tenant IDs and object keys are 
 
 Apply migrations with `npm run db:deploy`, start the app and worker, then open **Test chat** as an owner or admin. Add a knowledge source and wait for READY before asking a question. Set `OPENAI_API_KEY` for query embeddings and OpenAI generation; set `GOOGLE_GENERATIVE_AI_API_KEY` to enable Gemini fallback. Restart native processes after configuration changes. For Compose, rebuild the app for code changes and recreate it for configuration changes. No synthetic AI responses or embeddings are used outside test processes.
 
-The server embeds the question with recent question context, searches only the active workspace's current READY passages using cosine similarity, and excludes incompatible embedding models and deleted/reprocessing sources. Retrieval ranks the complete tenant/model subset for accurate top-k results; this exact pgvector search favors correctness for current workspace sizes over approximate HNSW acceleration. If no passage meets the threshold, the assistant offers human support without calling an LLM. This is a suggestion; live handoff is Phase 5.
+The server embeds the question with recent question context, searches only the active workspace's current READY passages using cosine similarity, and excludes incompatible embedding models and deleted/reprocessing sources. Retrieval ranks the complete tenant/model subset for accurate top-k results; this exact pgvector search favors correctness for current workspace sizes over approximate HNSW acceleration. If no passage meets the threshold, the assistant offers human support without calling an LLM. Widget conversations automatically request a handoff; admin test chat remains an isolated AI preview.
 
 Generation uses the Vercel AI SDK with delimited, untrusted reference data and the last 12 persisted messages. Answers cite passage numbers like `[1]`; expandable source excerpts let admins inspect the evidence. Citations stored with the answer are restricted to retrieved passages referenced by number. Prompt hygiene and similarity thresholds reduce hallucinations but do not establish factual correctness; evaluate answers against your documents before exposing a public widget.
 
@@ -242,7 +242,46 @@ Next.js Route Handlers do not expose a reliable direct peer address. With proxy 
 | `/api/widget/chat`     | POST       | Bearer token plus `{ question, conversationId? }`; SSE answer        |
 | `/api/widget/history`  | POST       | Bearer token plus `{ conversationId }`; scoped persisted messages    |
 
-The browser suite serves an actual plain HTML host on port 3200, loads the public script across origins, chats through the iframe, checks appearance and session persistence after reload, verifies denied origins, and asserts `429` plus `Retry-After`. All automated AI calls use local HTTP fixtures. Live provider quality and latency remain manual checks with configured API keys. Human-support suggestions remain informational until Phase 5 implements live handoff.
+The browser suite serves an actual plain HTML host on port 3200, loads the public script across origins, chats through the iframe, checks appearance and session persistence after reload, verifies denied origins, and asserts `429` plus `Retry-After`. It also starts the Socket.IO process on port 3101 and verifies customer/agent handoff. All automated AI calls use local HTTP fixtures. Live provider quality and latency remain manual checks with configured API keys.
+
+## Live handoff and conversations
+
+Apply migrations, start the app and `npm run websocket`, then open **Conversations** (`/dashboard/conversations`) as any workspace member. Set availability to Online, choose a maximum concurrent load, and save. Availability is opt-in and defaults to Offline. Open the widget on an allowed website and click **Talk to a human**. Human handoff works without an AI provider key. The assigned agent can read the thread, reply, return it to AI, or close it; customers can start a new conversation after closing.
+
+The widget requests a handoff on an explicit customer action, a completed AI answer with no relevant citation, or two failed answers in an existing thread. The state flow is `AI → WAITING_HUMAN → HUMAN → AI/CLOSED`. Assignment selects connected, online members below capacity, preferring the least loaded and then the longest idle. Membership ID breaks exact ties deterministically. A workspace row lock serializes assignment and state transitions, so simultaneous requests cannot oversubscribe an agent. Reducing capacity stops further assignments until the current load falls below the new maximum; it does not interrupt existing conversations.
+
+Agent connections have separate database leases per tab, refreshed every ten seconds. Closing one tab does not take an agent offline while another connection remains active. Disconnects have a five-second reconnect grace period; hard process failures expire within 45 seconds of the last heartbeat. A reconciliation loop runs every five seconds to requeue conversations whose agent is unavailable and assign waiting customers when capacity opens. Explicit Offline availability takes effect immediately. Removing a membership clears assignments through a tenant-scoped foreign key, and reconciliation preserves/reassigns the conversation and its messages.
+
+If no agent is eligible, the conversation stays queued and exactly one durable `Ticket` record is created for it. Customers can leave messages while waiting. Assignment marks that automatic ticket pending, and closing the conversation resolves it. This is the minimal offline ticket foundation; filters, ticket editing, notes, assignment controls, and the ticket workspace arrive in Phase 6.
+
+Socket.IO runs as an independent Node HTTP process, without Express. Dashboard connections use the encrypted Auth.js session cookie. Customers exchange their existing widget session for a separate signed socket token valid for at most five minutes. Customer socket tokens cannot be replaced by long-lived widget tokens. Clients renew customer credentials before expiry; the server checks expiry, current membership or widget configuration, and conversation ownership for each command and periodically on idle connections. Use the canonical `AUTH_URL` in the browser. `SOCKET_PUBLIC_URL` must use the same hostname for dashboard cookies, and both processes must share `AUTH_SECRET`, database, and Redis configuration. The socket handshake accepts only the app's exact origin; third-party hosts connect through the app's iframe.
+
+The Redis adapter routes rooms across Socket.IO instances. Conversation rooms include the tenant ID, and only a validated join may subscribe to one. Agents see customer conversations in their workspace; admin test chats remain private to their creators. Replies and system transitions are committed before notification. Every live message has a client-generated UUID, so retrying an acknowledged/uncertain write with the same identity and content does not duplicate it. Only the assigned agent can reply, return to AI, or close a human conversation. Owners/admins can also close an unassigned queued request.
+
+Database outbox records contain conversation IDs and are written in the same transaction as messages and state changes. Socket servers dispatch notifications after commit and prune published records after a day. Notifications can be duplicated or missed during network failures; clients reload authorized snapshots on reconnect and poll every five seconds. Notifications carry IDs rather than message text, so removed members cannot retrieve new messages through an old room subscription. Redis Pub/Sub is not a durable message transport: PostgreSQL is the source of truth. Widget live replies have an HTTP fallback and retain their idempotency key across retries. Agent replies require an active socket connection. Widget and live message limits are enforced before writes; typing indicators expire after three seconds in the UI. AI turns invalidated by handoff cannot publish a late answer into a human conversation.
+
+| Variable              | Default                 | Purpose                                                                         |
+| --------------------- | ----------------------- | ------------------------------------------------------------------------------- |
+| `SOCKET_PORT`         | `3001`                  | Socket.IO and health HTTP port                                                  |
+| `SOCKET_HOST`         | `127.0.0.1`             | Native listener; Compose uses `0.0.0.0` inside the container                    |
+| `SOCKET_PUBLIC_URL`   | `http://localhost:3001` | Browser-visible endpoint; runtime configuration, not a build-time public secret |
+| `SOCKET_REDIS_PREFIX` | `relay-live`            | Shared adapter namespace for instances serving the same application             |
+
+For HTTPS deployments, configure a reachable HTTPS/WSS endpoint using the same app hostname. Reverse proxying, TLS, and production delivery remain Phase 8. Keep Redis on trusted private infrastructure. Native `/health` checks PostgreSQL plus adapter Redis connectivity; Compose includes health checks and restart policies for the websocket process.
+
+| API                      | Method     | Purpose                                                                      |
+| ------------------------ | ---------- | ---------------------------------------------------------------------------- |
+| `/api/conversations`     | GET        | Current workspace's latest 200 customer conversations and own availability   |
+| `/api/conversations/:id` | GET, PATCH | Read up to 100 latest messages; assigned agent returns to AI or closes       |
+| `/api/widget/handoff`    | POST       | Existing customer token and `{ conversationId? }`; request an agent          |
+| `/api/widget/realtime`   | POST       | Exchange the widget token for a short-lived socket credential and endpoint   |
+| `/api/widget/messages`   | POST       | Idempotent HTTP fallback for customer messages while queued or in human mode |
+
+Socket commands acknowledge `{ ok, data }` or `{ ok: false, error, status }`. Commands are `inbox:get`, `availability:set`, `conversation:join`, `conversation:leave`, `message:send`, `conversation:transition`, and `typing:set`. Message input is `{ conversationId, clientMessageId, content }`; transition input adds `action: "return_ai" | "close"`. Notifications are `conversation:changed` and ephemeral `typing`. Socket payloads are capped at 16 KB; message content is capped at 2,000 characters, capacity at 20, and abusive per-connection event bursts are rejected. Customer messages share the widget chat budget; agent messages use a per-membership budget based on `WIDGET_READ_LIMIT`.
+
+Integration tests run two actual Socket.IO servers and clients against real Redis/PostgreSQL, checking cross-instance typing, scoped joins, duplicate-message protection, assignment races, offline/multiple-tab behavior, membership removal, stale AI prevention, and automatic tickets. The browser suite covers handoff from the embedded widget to an online agent, live replies, typing, reload persistence, return to AI, close, and offline queueing.
+
+`engine.io-client`'s `ws` dependency is overridden to the patched 8.23.x line to address GHSA-37g9-w4hg-h9qr. Review the override when upgrading Socket.IO.
 
 ## Architecture
 
@@ -254,8 +293,8 @@ The browser suite serves an actual plain HTML host on port 3200, loads the publi
 - `prisma`: schema and checked-in SQL migrations; the initial migration installs pgvector.
 - `tests/unit`, `tests/integration`, `tests/e2e`: Vitest and Playwright.
 
-LLM, embedding and storage providers, RAG modules, queues, and workers live in their own modules. The Socket.IO process remains reserved for Phase 5. Background workers and WebSockets remain independent Node processes in this repository; no Express server or monorepo tooling is introduced.
+LLM, embedding and storage providers, RAG modules, queues, workers, and the Socket.IO server live in their own modules. Background workers and WebSockets are independent Node processes in this repository; no Express server or monorepo tooling is introduced. SQL migrations retain the vector index, conversation identity/capacity checks, and the column-specific `ON DELETE SET NULL (assignedAgentId)` behavior that Prisma cannot fully model.
 
 ## Phase gate
 
-The Phase 2 gate verifies PDF upload → READY with stored 1536-dimensional vectors, tenant/RBAC tests, and the browser suite. Phase 3 tests exercise retrieval relevance, streaming, fallback, citations, history, usage, and cancellation. Phase 4 verifies the public snippet on a separate origin, returning-customer history, appearance settings, origin restrictions, customer isolation, and Redis sliding-window limits. Automated providers are local fixtures; live provider quality and latency require configured API keys and a manual check. Before Phase 5, run all checks and verify your real website origin and live provider configuration. This development stack is not a production deployment; account recovery, email ownership verification for self-registered owners, production proxying, TLS, backups, and EC2 delivery remain future work.
+The Phase 2 gate verifies PDF upload → READY with stored vectors and tenant/RBAC checks. Phases 3–4 verify grounded streaming, fallback, the public snippet, customer isolation, returning history, and rate limits. Phase 5 verifies that a customer requests a human, an eligible online agent is assigned and replies, and persisted history survives reloads. Automated AI providers are local fixtures; live quality and latency still require configured API keys and a manual check. Before Phase 6, run the checks and verify handoff on your actual app/widget origins. This development stack is not a production deployment; account recovery, email ownership verification for self-registered owners, production proxying, TLS, backups, and EC2 delivery remain future work.

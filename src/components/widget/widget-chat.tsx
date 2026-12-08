@@ -6,6 +6,8 @@ import {
 } from "@/components/chat/transcript";
 import { readChatStream } from "@/lib/read-chat-stream";
 import type { WidgetSettings } from "@/schemas/widget";
+import { useCustomerLive } from "@/hooks/use-customer-live";
+import type { LiveSnapshot, LiveStatus } from "@/types/live";
 type Appearance = Pick<
   WidgetSettings,
   "title" | "welcomeMessage" | "brandColor" | "position"
@@ -27,6 +29,11 @@ export function WidgetChat({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [status, setStatus] = useState<LiveStatus>("AI");
+  const live = useCustomerLive(token, conversationId, (snapshot) => {
+    setStatus(snapshot.conversation.status);
+    if (!pending) setMessages(snapshot.messages);
+  });
   const input = useRef<HTMLTextAreaElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const abort = useRef<AbortController | null>(null);
@@ -81,6 +88,7 @@ export function WidgetChat({
           const data = await history.json();
           if (history.ok) {
             setMessages(data.messages);
+            setStatus(data.conversation.status);
             setConversationId(id);
           } else if (history.status === 404)
             postToParent({ type: "relay:conversation", conversationId: "" });
@@ -143,6 +151,23 @@ export function WidgetChat({
     event.preventDefault();
     if (!token || loading || pending || !question.trim()) return;
     const text = question.trim();
+    if (status !== "AI") {
+      setPending(true);
+      setError("");
+      try {
+        const snapshot = await live.send(text);
+        setMessages(snapshot.messages);
+        setStatus(snapshot.conversation.status);
+        setQuestion("");
+      } catch (e) {
+        setError(
+          e instanceof Error ? e.message : "Could not send your message.",
+        );
+      } finally {
+        setPending(false);
+      }
+      return;
+    }
     const customerId = crypto.randomUUID();
     const answerId = crypto.randomUUID();
     setQuestion("");
@@ -212,6 +237,27 @@ export function WidgetChat({
       input.current?.focus();
     }
   }
+  async function requestHuman() {
+    setPending(true);
+    setError("");
+    try {
+      const snapshot: LiveSnapshot = await live.handoff();
+      setConversationId(snapshot.conversation.id);
+      setStatus(snapshot.conversation.status);
+      setMessages(snapshot.messages);
+      setNotice("");
+      post({
+        type: "relay:conversation",
+        conversationId: snapshot.conversation.id,
+      });
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "Could not request a human agent.",
+      );
+    } finally {
+      setPending(false);
+    }
+  }
   return (
     <main
       className="flex h-dvh flex-col overflow-hidden bg-white"
@@ -227,7 +273,15 @@ export function WidgetChat({
           <h1 className="break-words text-lg font-semibold">
             {appearance.title}
           </h1>
-          <p className="mt-1 text-xs">Your AI support assistant</p>
+          <p className="mt-1 text-xs">
+            {status === "AI"
+              ? "Your AI support assistant"
+              : status === "HUMAN"
+                ? "Connected to a support agent"
+                : status === "WAITING_HUMAN"
+                  ? "Waiting for an available agent"
+                  : "Conversation closed"}
+          </p>
         </div>
         <button
           type="button"
@@ -246,6 +300,31 @@ export function WidgetChat({
         />
       </div>
       <footer className="space-y-3 border-t p-4">
+        {live.typing && (
+          <p className="text-xs text-muted-foreground">
+            Support agent is typing...
+          </p>
+        )}
+        {status === "WAITING_HUMAN" && (
+          <p role="status" className="text-xs text-muted-foreground">
+            Your request is queued. You can leave a message while you wait.
+          </p>
+        )}
+        {status === "HUMAN" && !live.connected && (
+          <p className="text-xs text-muted-foreground">
+            Reconnecting to live updates...
+          </p>
+        )}
+        {status === "AI" && (
+          <button
+            type="button"
+            className="text-xs font-medium underline"
+            disabled={!token || loading || pending}
+            onClick={() => void requestHuman()}
+          >
+            Talk to a human
+          </button>
+        )}
         {loading && (
           <p role="status" className="text-sm text-muted-foreground">
             Connecting to support...
@@ -277,15 +356,24 @@ export function WidgetChat({
               className="field min-h-20 resize-none py-2"
               maxLength={2000}
               required
-              disabled={!token || loading || pending}
+              disabled={!token || loading || pending || status === "CLOSED"}
               value={question}
-              onChange={(e) => setQuestion(e.target.value)}
+              onChange={(e) => {
+                setQuestion(e.target.value);
+                live.setTyping(e.target.value.length > 0);
+              }}
             />
           </label>
           <div className="flex items-center justify-between gap-3">
             <button
               type="submit"
-              disabled={!token || loading || pending || !question.trim()}
+              disabled={
+                !token ||
+                loading ||
+                pending ||
+                status === "CLOSED" ||
+                !question.trim()
+              }
               className="rounded-lg bg-primary px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
             >
               {pending ? "Answering..." : "Send question"}
@@ -306,6 +394,7 @@ export function WidgetChat({
                 onClick={() => {
                   setMessages([]);
                   setConversationId("");
+                  setStatus("AI");
                   setError("");
                   setNotice("");
                   post({ type: "relay:conversation", conversationId: "" });

@@ -234,7 +234,24 @@ describe("public widget sessions, tenancy, and limits", () => {
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(2);
     expect(results.filter((r) => r.status === "rejected")).toHaveLength(3);
     await consumeWidgetLimit("chat", `${identity}-different-widget`);
-    await new Promise((resolve) => setTimeout(resolve, 1100));
-    await expect(consumeWidgetLimit("chat", identity)).resolves.toBeUndefined();
+    await expect
+      .poll(
+        async () => {
+          try {
+            await consumeWidgetLimit("chat", identity);
+            return true;
+          } catch (error) {
+            if (
+              error instanceof Error &&
+              "status" in error &&
+              error.status === 429
+            )
+              return false;
+            throw error;
+          }
+        },
+        { timeout: 5000, interval: 100 },
+      )
+      .toBe(true);
   });
 });

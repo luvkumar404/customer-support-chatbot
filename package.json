@@ -24,6 +24,7 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "worker": "tsx src/server/workers/index.ts",
+    "websocket": "tsx src/server/websocket/index.ts",
     "storage:init": "tsx scripts/init-storage.ts",
     "verify:ingestion": "tsx tests/live/ingestion.ts",
     "postinstall": "prisma generate"
@@ -36,6 +37,7 @@
     "@prisma/adapter-pg": "^7.0.0",
     "@prisma/client": "^7.0.0",
     "@radix-ui/react-slot": "^1.2.3",
+    "@socket.io/redis-adapter": "^8.3.0",
     "ai": "^6.0.343",
     "bcryptjs": "^3.0.3",
     "bullmq": "^6.7.13",
@@ -54,12 +56,17 @@
     "pino": "^10.1.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "socket.io": "^4.8.4",
+    "socket.io-client": "^4.8.4",
     "tailwind-merge": "^3.4.0",
     "tsx": "^4.23.15",
     "yauzl": "^3.4.0",
     "zod": "^4.1.12"
   },
   "overrides": {
+    "engine.io-client": {
+      "ws": "^8.23.0"
+    },
     "next-auth": {
       "nodemailer": "$nodemailer"
     },

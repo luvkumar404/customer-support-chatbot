@@ -26,6 +26,7 @@ model Organization {
   knowledgeSources KnowledgeSource[]
   conversations    Conversation[]
   customers        Customer[]
+  tickets          Ticket[]
 }
 
 enum KnowledgeSourceType {
@@ -121,24 +122,33 @@ enum MessageRole {
 }
 
 model Conversation {
-  id             String             @id @default(cuid())
-  organizationId String
-  createdById    String?
-  customerId     String?
-  status         ConversationStatus @default(AI)
-  turnId         String?
-  busyUntil      DateTime?
-  createdAt      DateTime           @default(now())
-  updatedAt      DateTime           @updatedAt
-  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  createdBy      User?              @relation(fields: [createdById], references: [id], onDelete: Cascade)
-  customer       Customer?          @relation(fields: [customerId, organizationId], references: [id, organizationId], onDelete: Cascade)
-  messages       Message[]
-  usageEvents    UsageEvent[]
+  id              String             @id @default(cuid())
+  organizationId  String
+  createdById     String?
+  customerId      String?
+  assignedAgentId String?
+  handoffAt       DateTime?
+  handoffReason   String?
+  failedAnswers   Int                @default(0)
+  status          ConversationStatus @default(AI)
+  turnId          String?
+  busyUntil       DateTime?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  organization    Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy       User?              @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  customer        Customer?          @relation(fields: [customerId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  // SQL uses ON DELETE SET NULL (assignedAgentId), preserving organizationId.
+  assignedAgent   Membership?        @relation(fields: [assignedAgentId, organizationId], references: [id, organizationId], onDelete: NoAction)
+  ticket          Ticket?
+  realtimeEvents  RealtimeEvent[]
+  messages        Message[]
+  usageEvents     UsageEvent[]
 
   @@unique([id, organizationId])
   @@index([organizationId, createdById, updatedAt])
   @@index([organizationId, customerId, updatedAt])
+  @@index([organizationId, status, assignedAgentId])
 }
 
 model Customer {
@@ -156,18 +166,21 @@ model Customer {
 }
 
 model Message {
-  id             String       @id @default(cuid())
-  organizationId String
-  conversationId String
-  position       Int
-  role           MessageRole
-  content        String
-  sources        Json         @default("[]")
-  tokens         Int?
-  createdAt      DateTime     @default(now())
-  conversation   Conversation @relation(fields: [conversationId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  id                 String       @id @default(cuid())
+  organizationId     String
+  conversationId     String
+  position           Int
+  role               MessageRole
+  clientMessageId    String?
+  senderMembershipId String?
+  content            String
+  sources            Json         @default("[]")
+  tokens             Int?
+  createdAt          DateTime     @default(now())
+  conversation       Conversation @relation(fields: [conversationId, organizationId], references: [id, organizationId], onDelete: Cascade)
 
   @@unique([conversationId, position])
+  @@unique([conversationId, clientMessageId])
   @@index([organizationId])
 }
 
@@ -188,18 +201,79 @@ model UsageEvent {
 }
 
 model Membership {
-  id             String       @id @default(cuid())
-  organizationId String
-  userId         String
-  role           Role         @default(AGENT)
-  createdAt      DateTime     @default(now())
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  invitations    Invitation[]
+  id                    String            @id @default(cuid())
+  organizationId        String
+  userId                String
+  role                  Role              @default(AGENT)
+  createdAt             DateTime          @default(now())
+  organization          Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user                  User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  invitations           Invitation[]
+  agentProfile          AgentProfile?
+  agentConnections      AgentConnection[]
+  assignedConversations Conversation[]
 
   @@unique([userId, organizationId])
   @@unique([id, organizationId])
   @@index([organizationId])
+}
+
+enum AgentStatus {
+  ONLINE
+  OFFLINE
+}
+
+model AgentProfile {
+  membershipId   String      @id
+  organizationId String
+  status         AgentStatus @default(OFFLINE)
+  maxConcurrent  Int         @default(3)
+  lastAssignedAt DateTime?
+  membership     Membership  @relation(fields: [membershipId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@unique([membershipId, organizationId])
+  @@index([organizationId])
+}
+
+model AgentConnection {
+  id             String     @id
+  organizationId String
+  membershipId   String
+  processId      String
+  expiresAt      DateTime
+  membership     Membership @relation(fields: [membershipId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@index([organizationId, membershipId, expiresAt])
+  @@index([expiresAt])
+}
+
+model RealtimeEvent {
+  id             BigInt       @id @default(autoincrement())
+  organizationId String
+  conversationId String
+  createdAt      DateTime     @default(now())
+  publishedAt    DateTime?
+  conversation   Conversation @relation(fields: [conversationId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@index([publishedAt, id])
+  @@index([organizationId])
+}
+
+// Phase 5's automatic offline ticket; the full ticket workspace is Phase 6.
+model Ticket {
+  id             String       @id @default(cuid())
+  organizationId String
+  conversationId String       @unique
+  subject        String
+  status         String       @default("OPEN")
+  priority       String       @default("NORMAL")
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  conversation   Conversation @relation(fields: [conversationId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@unique([conversationId, organizationId])
+  @@index([organizationId, status])
 }
 
 model Invitation {

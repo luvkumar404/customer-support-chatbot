@@ -115,7 +115,7 @@ export class ChatRepository extends TenantRepository {
   ) {
     return this.db.$transaction(async (tx) => {
       const claimed = await tx.conversation.updateMany({
-        where: this.scope({ id: turn.id, turnId: turn.turnId }),
+        where: this.scope({ id: turn.id, turnId: turn.turnId, status: "AI" }),
         data: { turnId: null, busyUntil: null },
       });
       if (claimed.count !== 1)
@@ -155,6 +155,27 @@ export class ChatRepository extends TenantRepository {
           latencyMs: data.latencyMs,
         },
       });
+      const conversation = await tx.conversation.findFirst({
+        where: this.scope({ id: turn.id }),
+        select: { customerId: true },
+      });
+      if (conversation?.customerId) {
+        await tx.conversation.updateMany({
+          where: this.scope({ id: turn.id }),
+          data: {
+            failedAnswers: data.sources.length ? 0 : 2,
+            ...(!data.sources.length
+              ? { handoffReason: "low_confidence" }
+              : {}),
+          },
+        });
+        await tx.realtimeEvent.create({
+          data: {
+            organizationId: this.organizationId,
+            conversationId: turn.id,
+          },
+        });
+      }
       return message;
     });
   }
