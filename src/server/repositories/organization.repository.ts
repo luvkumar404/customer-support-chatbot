@@ -60,11 +60,14 @@ export class OrganizationRepository extends TenantRepository {
     });
   }
   removeMember(id: string, actorRole: Role) {
-    return this.db.membership.deleteMany({
-      where: this.scope({
-        id,
-        role: actorRole === "OWNER" ? { not: "OWNER" } : "AGENT",
-      }),
+    return this.db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Organization" WHERE "id" = ${this.organizationId} FOR UPDATE`;
+      return tx.membership.deleteMany({
+        where: this.scope({
+          id,
+          role: actorRole === "OWNER" ? { not: "OWNER" } : "AGENT",
+        }),
+      });
     });
   }
   invitations() {

@@ -13,6 +13,7 @@ const matrix: Record<Action, Role[]> = {
   "knowledge:manage": ["OWNER", "ADMIN"],
   "chat:test": ["OWNER", "ADMIN"],
   "conversations:manage": ["OWNER", "ADMIN", "AGENT"],
+  "tickets:manage": ["OWNER", "ADMIN", "AGENT"],
 };
 
 describe("RBAC matrix", () => {

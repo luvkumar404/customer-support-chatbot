@@ -8,6 +8,7 @@ import { readChatStream } from "@/lib/read-chat-stream";
 import type { WidgetSettings } from "@/schemas/widget";
 import { useCustomerLive } from "@/hooks/use-customer-live";
 import type { LiveSnapshot, LiveStatus } from "@/types/live";
+import { ContactForm } from "@/components/widget/contact-form";
 type Appearance = Pick<
   WidgetSettings,
   "title" | "welcomeMessage" | "brandColor" | "position"
@@ -30,6 +31,7 @@ export function WidgetChat({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [status, setStatus] = useState<LiveStatus>("AI");
+  const [showContact, setShowContact] = useState(false);
   const live = useCustomerLive(token, conversationId, (snapshot) => {
     setStatus(snapshot.conversation.status);
     if (!pending) setMessages(snapshot.messages);
@@ -348,63 +350,89 @@ export function WidgetChat({
             Reconnect
           </button>
         )}
-        <form onSubmit={send} className="space-y-3">
-          <label className="form-label text-xs">
-            Your question
-            <textarea
-              ref={input}
-              className="field min-h-20 resize-none py-2"
-              maxLength={2000}
-              required
-              disabled={!token || loading || pending || status === "CLOSED"}
-              value={question}
-              onChange={(e) => {
-                setQuestion(e.target.value);
-                live.setTyping(e.target.value.length > 0);
+        {(!showContact || status === "CLOSED") && (
+          <form onSubmit={send} className="space-y-3">
+            <label className="form-label text-xs">
+              Your question
+              <textarea
+                ref={input}
+                className="field min-h-20 resize-none py-2"
+                maxLength={2000}
+                required
+                disabled={!token || loading || pending || status === "CLOSED"}
+                value={question}
+                onChange={(e) => {
+                  setQuestion(e.target.value);
+                  live.setTyping(e.target.value.length > 0);
+                }}
+              />
+            </label>
+            <div className="flex items-center justify-between gap-3">
+              <button
+                type="submit"
+                disabled={
+                  !token ||
+                  loading ||
+                  pending ||
+                  status === "CLOSED" ||
+                  !question.trim()
+                }
+                className="rounded-lg bg-primary px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
+              >
+                {pending ? "Answering..." : "Send question"}
+              </button>
+              {pending ? (
+                <button
+                  type="button"
+                  className="text-xs underline"
+                  onClick={() => abort.current?.abort()}
+                >
+                  Stop answer
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={loading}
+                  className="text-xs text-muted-foreground underline"
+                  onClick={() => {
+                    setMessages([]);
+                    setConversationId("");
+                    setStatus("AI");
+                    setShowContact(false);
+                    setError("");
+                    setNotice("");
+                    post({ type: "relay:conversation", conversationId: "" });
+                  }}
+                >
+                  New chat
+                </button>
+              )}
+            </div>
+          </form>
+        )}
+        {token && !loading && status !== "CLOSED" && (
+          <button
+            type="button"
+            className="text-xs font-medium underline"
+            disabled={pending}
+            onClick={() => setShowContact((value) => !value)}
+          >
+            {showContact ? "Hide contact form" : "Leave contact details"}
+          </button>
+        )}
+        {showContact && status !== "CLOSED" && (
+          <div className="max-h-80 overflow-y-auto">
+            <ContactForm
+              token={token}
+              conversationId={conversationId}
+              disabled={pending || loading}
+              onSaved={(id) => {
+                setConversationId(id);
+                post({ type: "relay:conversation", conversationId: id });
               }}
             />
-          </label>
-          <div className="flex items-center justify-between gap-3">
-            <button
-              type="submit"
-              disabled={
-                !token ||
-                loading ||
-                pending ||
-                status === "CLOSED" ||
-                !question.trim()
-              }
-              className="rounded-lg bg-primary px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
-            >
-              {pending ? "Answering..." : "Send question"}
-            </button>
-            {pending ? (
-              <button
-                type="button"
-                className="text-xs underline"
-                onClick={() => abort.current?.abort()}
-              >
-                Stop answer
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={loading}
-                className="text-xs text-muted-foreground underline"
-                onClick={() => {
-                  setMessages([]);
-                  setConversationId("");
-                  setStatus("AI");
-                  setError("");
-                  setNotice("");
-                  post({ type: "relay:conversation", conversationId: "" });
-                }}
-              >
-                New chat
-              </button>
-            )}
           </div>
-        </form>
+        )}
         <p className="text-[10px] text-muted-foreground">
           AI answers may make mistakes. Check with the support team when needed.
         </p>

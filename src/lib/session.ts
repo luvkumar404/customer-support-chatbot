@@ -28,3 +28,14 @@ export async function requireDashboardSession() {
     throw error;
   }
 }
+
+export async function requireDashboardActor(): Promise<Actor> {
+  const session = await requireDashboardSession();
+  const org = session.organization!;
+  return {
+    userId: session.user.id,
+    membershipId: org.membershipId,
+    organizationId: org.id,
+    role: org.role,
+  };
+}

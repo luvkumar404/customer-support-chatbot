@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { io, type Socket } from "socket.io-client";
 import { socketCall } from "@/lib/live-client";
@@ -14,13 +15,15 @@ export function ConversationsInbox({
   initial,
   url,
   isAdmin,
+  initialSelectedId = "",
 }: {
   initial: InboxData;
   url: string;
   isAdmin: boolean;
+  initialSelectedId?: string;
 }) {
   const [data, setData] = useState(initial);
-  const [selected, setSelected] = useState("");
+  const [selected, setSelected] = useState(initialSelectedId);
   const [snapshot, setSnapshot] = useState<LiveSnapshot | null>(null);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState("");
@@ -342,6 +345,19 @@ export function ConversationsInbox({
                   Conversation {selected.slice(-6)}
                 </h2>
                 <div className="flex gap-2">
+                  <Button asChild variant="outline">
+                    <Link
+                      href={
+                        snapshot.conversation.ticketId
+                          ? `/dashboard/tickets/${snapshot.conversation.ticketId}`
+                          : `/dashboard/tickets/new?conversationId=${selected}`
+                      }
+                    >
+                      {snapshot.conversation.ticketId
+                        ? "Open ticket"
+                        : "Create ticket"}
+                    </Link>
+                  </Button>
                   <Button
                     variant="outline"
                     disabled={!assigned || pending}

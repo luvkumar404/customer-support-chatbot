@@ -4,6 +4,10 @@ import { AppError } from "@/lib/errors";
 import { TenantRepository } from "@/server/repositories/tenant.repository";
 import { chooseAgent, canTransition } from "@/server/services/assignment";
 import type { LivePrincipal } from "@/types/live";
+import {
+  ensureOfflineTicket,
+  syncHandoffTicket,
+} from "@/server/repositories/ticket-events.repository";
 type Tx = Prisma.TransactionClient;
 
 export class LiveRepository extends TenantRepository {
@@ -218,15 +222,7 @@ export class LiveRepository extends TenantRepository {
     for (const c of waiting) {
       const agent = chooseAgent(agents);
       if (!agent) {
-        await tx.ticket.upsert({
-          where: { conversationId: c.id, organizationId: this.organizationId },
-          create: {
-            organizationId: this.organizationId,
-            conversationId: c.id,
-            subject: "Customer waiting for human support",
-          },
-          update: { status: "OPEN" },
-        });
+        await ensureOfflineTicket(tx, this.organizationId, c.id);
         continue;
       }
       await tx.conversation.update({
@@ -239,10 +235,13 @@ export class LiveRepository extends TenantRepository {
         where: this.scope({ membershipId: agent.membershipId }),
         data: { lastAssignedAt: new Date() },
       });
-      await tx.ticket.updateMany({
-        where: this.scope({ conversationId: c.id, status: "OPEN" }),
-        data: { status: "PENDING" },
-      });
+      await syncHandoffTicket(
+        tx,
+        this.organizationId,
+        c.id,
+        "PENDING",
+        agent.membershipId,
+      );
       await this.append(
         tx,
         c.id,
@@ -428,11 +427,23 @@ export class LiveRepository extends TenantRepository {
             busyUntil: null,
           },
         });
-        if (action === "close")
-          await tx.ticket.updateMany({
-            where: this.scope({ conversationId: id }),
-            data: { status: "RESOLVED" },
+        if (action === "close") {
+          const actor = await tx.membership.findFirst({
+            where: this.scope({ id: membershipId }),
+            select: { user: { select: { name: true } } },
           });
+          await syncHandoffTicket(
+            tx,
+            this.organizationId,
+            id,
+            "RESOLVED",
+            undefined,
+            {
+              actorId: membershipId,
+              actorName: actor?.user.name ?? "Support agent",
+            },
+          );
+        }
         await this.append(
           tx,
           id,

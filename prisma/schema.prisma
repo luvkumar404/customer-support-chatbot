@@ -212,6 +212,8 @@ model Membership {
   agentProfile          AgentProfile?
   agentConnections      AgentConnection[]
   assignedConversations Conversation[]
+  assignedTickets       Ticket[]
+  ticketEvents          TicketEvent[]
 
   @@unique([userId, organizationId])
   @@unique([id, organizationId])
@@ -259,21 +261,84 @@ model RealtimeEvent {
   @@index([organizationId])
 }
 
-// Phase 5's automatic offline ticket; the full ticket workspace is Phase 6.
+enum TicketStatus {
+  OPEN
+  PENDING
+  RESOLVED
+  CLOSED
+}
+
+enum TicketPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum TicketOrigin {
+  MANUAL
+  OFFLINE
+  CONTACT
+}
+
+enum TicketEventType {
+  CREATED
+  IMPORTED
+  SUBJECT_CHANGED
+  STATUS_CHANGED
+  PRIORITY_CHANGED
+  ASSIGNEE_CHANGED
+  NOTE_ADDED
+  CONTACT_RECEIVED
+}
+
 model Ticket {
-  id             String       @id @default(cuid())
-  organizationId String
-  conversationId String       @unique
-  subject        String
-  status         String       @default("OPEN")
-  priority       String       @default("NORMAL")
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  conversation   Conversation @relation(fields: [conversationId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  id               String         @id @default(cuid())
+  organizationId   String
+  conversationId   String?        @unique
+  assigneeId       String?
+  origin           TicketOrigin   @default(MANUAL)
+  managedByHandoff Boolean        @default(false)
+  version          Int            @default(1)
+  requestId        String?
+  requestHash      String?
+  subject          String
+  status           TicketStatus   @default(OPEN)
+  priority         TicketPriority @default(NORMAL)
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  organization     Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  conversation     Conversation?  @relation(fields: [conversationId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  // SQL sets only assigneeId to NULL and audits unassignment on member removal.
+  assignee         Membership?    @relation(fields: [assigneeId, organizationId], references: [id, organizationId], onDelete: NoAction)
+  events           TicketEvent[]
 
   @@unique([conversationId, organizationId])
+  @@unique([id, organizationId])
+  @@unique([organizationId, requestId])
   @@index([organizationId, status])
+  @@index([organizationId, updatedAt, id])
+  @@index([organizationId, assigneeId])
+}
+
+model TicketEvent {
+  id             String          @id @default(cuid())
+  organizationId String
+  ticketId       String
+  type           TicketEventType
+  actorId        String?
+  actorName      String
+  body           String?
+  payload        Json            @default("{}")
+  requestId      String?
+  requestHash    String?
+  createdAt      DateTime        @default(now())
+  ticket         Ticket          @relation(fields: [ticketId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  // Preserve the actor's name when a membership is removed.
+  actor          Membership?     @relation(fields: [actorId, organizationId], references: [id, organizationId], onDelete: NoAction)
+
+  @@unique([organizationId, requestId])
+  @@index([organizationId, ticketId, createdAt, id])
 }
 
 model Invitation {

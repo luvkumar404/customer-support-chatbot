@@ -2,7 +2,7 @@
 
 A modular Next.js application for AI and human customer support, built in the gated phases described in [PRD.md](PRD.md).
 
-**Current scope: Phases 0–5.** The app supports authentication, tenant-isolated workspaces, knowledge ingestion, grounded streaming AI chat, the embeddable widget, and live human handoff with an agent inbox, presence, typing, capacity-aware assignment, and automatic offline ticket records. The full ticket workspace and analytics are upcoming phases.
+**Current scope: Phases 0–6.** The app supports authentication, tenant-isolated workspaces, knowledge ingestion, streaming AI chat, the embeddable widget, live human handoff, and a ticket workspace with search, filters, ownership, priority, internal notes, contact follow-ups, and an audit trail. Analytics and production deployment remain upcoming phases.
 
 ## Local stack
 
@@ -252,7 +252,7 @@ The widget requests a handoff on an explicit customer action, a completed AI ans
 
 Agent connections have separate database leases per tab, refreshed every ten seconds. Closing one tab does not take an agent offline while another connection remains active. Disconnects have a five-second reconnect grace period; hard process failures expire within 45 seconds of the last heartbeat. A reconciliation loop runs every five seconds to requeue conversations whose agent is unavailable and assign waiting customers when capacity opens. Explicit Offline availability takes effect immediately. Removing a membership clears assignments through a tenant-scoped foreign key, and reconciliation preserves/reassigns the conversation and its messages.
 
-If no agent is eligible, the conversation stays queued and exactly one durable `Ticket` record is created for it. Customers can leave messages while waiting. Assignment marks that automatic ticket pending, and closing the conversation resolves it. This is the minimal offline ticket foundation; filters, ticket editing, notes, assignment controls, and the ticket workspace arrive in Phase 6.
+If no agent is eligible, the conversation stays queued and exactly one durable `Ticket` record is created for it. Customers can leave messages while waiting. Until an agent takes manual control of the ticket, assignment marks it pending and assigns the same member, requeueing returns it to open/unassigned, and closing the conversation resolves it. These changes are audited. Manual status or assignee changes stop this automation, so reconciliation cannot overwrite an agent's ticket decisions.
 
 Socket.IO runs as an independent Node HTTP process, without Express. Dashboard connections use the encrypted Auth.js session cookie. Customers exchange their existing widget session for a separate signed socket token valid for at most five minutes. Customer socket tokens cannot be replaced by long-lived widget tokens. Clients renew customer credentials before expiry; the server checks expiry, current membership or widget configuration, and conversation ownership for each command and periodically on idle connections. Use the canonical `AUTH_URL` in the browser. `SOCKET_PUBLIC_URL` must use the same hostname for dashboard cookies, and both processes must share `AUTH_SECRET`, database, and Redis configuration. The socket handshake accepts only the app's exact origin; third-party hosts connect through the app's iframe.
 
@@ -283,6 +283,36 @@ Integration tests run two actual Socket.IO servers and clients against real Redi
 
 `engine.io-client`'s `ws` dependency is overridden to the patched 8.23.x line to address GHSA-37g9-w4hg-h9qr. Review the override when upgrading Socket.IO.
 
+## Tickets and follow-ups
+
+Apply migrations and restart/rebuild the app, then open **Tickets** (`/dashboard/tickets`). Owners, admins, and agents can create tickets, search subjects/IDs/contact details/notes, filter by status, priority, and assignee, and work a ticket to resolution. Lists default to 25 rows, with server pagination capped at 100 rows per page. Assignee choices contain only members of the active workspace and expose names/IDs rather than team email addresses.
+
+Tickets have a subject, `OPEN / PENDING / RESOLVED / CLOSED` status, `LOW / NORMAL / HIGH / URGENT` priority, optional assignee, and optional linked customer conversation. New manual tickets can include an initial internal note. **Create ticket/Open ticket** in the conversations inbox links the two workspaces. Ticket detail shows saved contact information, conversation context, notes, and activity; **Open in inbox** selects the linked conversation. Standalone manual tickets do not require a conversation. Each conversation can have at most one ticket.
+
+Offline handoffs create tickets automatically. In the widget, **Leave contact details** opens a follow-up form for a name, email, and optional message. Submitting it creates a ticket and conversation if needed, or adds the request to the customer's existing conversation ticket. Contact submissions belong to the authenticated customer and validated widget origin; a supplied conversation ID cannot select another customer or tenant. A follow-up on a closed conversation is rejected until the customer starts a new chat. An explicit new contact submission reopens a resolved/closed ticket on a still-active conversation, with an audit event. Saving contact details does not send an email or promise a response time; the team can use the saved address for manual follow-up.
+
+Contact follow-ups are tracked independently from live handoff after the customer submits them. For an offline ticket still managed by handoff, only its status and assignee follow live assignment; subject, priority, and internal notes are preserved. Manually changing status or assignee switches to team control. Resolved/closed tickets are never silently reopened by the queue reconciler. Resolving a ticket does not close its conversation or prevent the customer from sending another message in that conversation.
+
+Every ticket mutation and its `TicketEvent` records commit in one transaction. Subject, status, priority, and assignee changes record before/after values and the actor's name. Internal notes are append-only activity events, with no edit/delete endpoint. Handoff automation is audited as System activity; closing a handoff-managed ticket records the acting agent. Removing a member unassigns their tickets, increments versions, records a System event, and leaves those tickets under manual control. Historical author names survive membership removal. SQL handles the column-specific foreign-key behavior and removal audit trigger that Prisma cannot model fully.
+
+Ticket updates require the version loaded by the editor. Concurrent edits return `409` rather than overwrite newer fields. The editor retains unsaved fields and offers **Reload ticket**, which explicitly replaces them with the latest values. Ticket creation, note submission, and contact submission use client-generated UUID request IDs for safe retries; reusing an ID with different content returns `409`. Audit activity loads the latest 50 events and supports **Load older activity** using a scoped cursor. Existing Phase 5 tickets receive an `IMPORTED` event identifying their migration snapshot; earlier changes are not fabricated as historical audit events.
+
+Internal notes and audit payloads are available only to authenticated workspace members. The public contact endpoint returns only the ticket and conversation IDs. Public widget history and socket snapshots omit internal ticket notes. Customer contact values live on the scoped customer record; the audit records which contact fields were submitted rather than copying email/name values into immutable payloads. No customer data or note bodies are added to application logs. Contact submissions share the widget chat write budget and fail closed if Redis is unavailable.
+
+| Ticket API                | Method | Purpose                                                                          |
+| ------------------------- | ------ | -------------------------------------------------------------------------------- |
+| `/api/tickets`            | GET    | Search/filter with `q`, `status`, `priority`, `assignee`, `page`, and `limit`    |
+| `/api/tickets`            | POST   | `{ requestId, subject, priority?, assigneeId?, conversationId?, note? }`         |
+| `/api/tickets/:id`        | GET    | Ticket, contact context, latest activity, and linked conversation history        |
+| `/api/tickets/:id`        | PATCH  | `{ version, subject?, status?, priority?, assigneeId? }`; null unassigns         |
+| `/api/tickets/:id/notes`  | POST   | `{ requestId, body }`; append an internal note                                   |
+| `/api/tickets/:id/events` | GET    | Latest 50 activity events; `before` seeks to older events in this ticket         |
+| `/api/widget/contact`     | POST   | Widget bearer token plus `{ requestId, conversationId?, name, email, message? }` |
+
+Use `assignee=me`, `assignee=unassigned`, or a workspace membership ID. All ticket APIs derive the tenant from the dashboard session and enforce service-level access checks. Mutations require the app origin and strict JSON schemas. Unknown foreign tickets, conversations, assignees, and activity cursors return `404`; stale versions and conflicting idempotency keys return `409`. Subject length is capped at 160 characters, internal notes at 5,000, and contact messages at 2,000.
+
+Phase 6 tests cover automatic offline/contact tickets, duplicate prevention, manual overrides, concurrent edits, search/filter pagination, audit pagination, membership removal, and cross-tenant/customer boundaries. The browser test turns an offline widget request into a ticket, captures contact details, assigns/changes priority, adds a private note, handles a stale edit, resolves the ticket, reloads it, follows conversation links, and creates a manual ticket. This flow works without live AI provider credentials.
+
 ## Architecture
 
 - `src/app`: pages and thin REST Route Handlers.
@@ -297,4 +327,4 @@ LLM, embedding and storage providers, RAG modules, queues, workers, and the Sock
 
 ## Phase gate
 
-The Phase 2 gate verifies PDF upload → READY with stored vectors and tenant/RBAC checks. Phases 3–4 verify grounded streaming, fallback, the public snippet, customer isolation, returning history, and rate limits. Phase 5 verifies that a customer requests a human, an eligible online agent is assigned and replies, and persisted history survives reloads. Automated AI providers are local fixtures; live quality and latency still require configured API keys and a manual check. Before Phase 6, run the checks and verify handoff on your actual app/widget origins. This development stack is not a production deployment; account recovery, email ownership verification for self-registered owners, production proxying, TLS, backups, and EC2 delivery remain future work.
+The Phase 2 gate verifies PDF upload → READY with stored vectors and tenant/RBAC checks. Phases 3–4 verify streaming, fallback, the public widget, customer isolation, and rate limits. Phase 5 verifies live handoff, assignment, replies, and persisted history. Phase 6 verifies that an offline-hours request produces a ticket an agent can work to resolution, with contact capture, internal notes, audit history, and concurrency protection. Automated AI providers are local fixtures; live quality and latency still require configured API keys and a manual check. Before Phase 7, run all checks and verify the ticket workflow on your actual app/widget origins. This development stack is not a production deployment; account recovery, email ownership verification for self-registered owners, production proxying, TLS, backups, and EC2 delivery remain future work.

@@ -2,7 +2,12 @@ import { requireDashboardSession } from "@/lib/session";
 import { getLiveEnv } from "@/lib/live-env";
 import { inbox, agentPrincipal } from "@/server/services/live.service";
 import { ConversationsInbox } from "@/components/dashboard/conversations-inbox";
-export default async function ConversationsPage() {
+export default async function ConversationsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ conversationId?: string }>;
+}) {
+  const query = await searchParams;
   const session = await requireDashboardSession();
   const org = session.organization!;
   const actor = {
@@ -31,6 +36,12 @@ export default async function ConversationsPage() {
         initial={initial}
         url={getLiveEnv().SOCKET_PUBLIC_URL}
         isAdmin={actor.role !== "AGENT"}
+        initialSelectedId={
+          typeof query.conversationId === "string" &&
+          query.conversationId.length <= 100
+            ? query.conversationId
+            : ""
+        }
       />
     </div>
   );
