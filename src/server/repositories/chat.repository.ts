@@ -4,6 +4,13 @@ import { TenantRepository } from "@/server/repositories/tenant.repository";
 import { AppError } from "@/lib/errors";
 import type { Citation, ProviderName } from "@/types/chat";
 
+export type ChatIdentity = string | { customerId: string };
+function owner(identity: ChatIdentity) {
+  return typeof identity === "string"
+    ? { createdById: identity, customerId: null }
+    : { createdById: null, customerId: identity.customerId };
+}
+
 export class ChatRepository extends TenantRepository {
   async nearest(
     vector: number[],
@@ -48,9 +55,9 @@ export class ChatRepository extends TenantRepository {
       select: { id: true, createdAt: true },
     });
   }
-  async history(id: string, userId: string) {
+  async history(id: string, identity: ChatIdentity) {
     const conversation = await this.db.conversation.findFirst({
-      where: this.scope({ id, createdById: userId }),
+      where: this.scope({ id, ...owner(identity) }),
     });
     if (!conversation) throw new AppError(404, "Conversation not found.");
     const messages = await this.db.message.findMany({
@@ -60,17 +67,18 @@ export class ChatRepository extends TenantRepository {
     });
     return { conversation, messages: messages.reverse() };
   }
-  async begin(userId: string, id?: string) {
+  async begin(identity: ChatIdentity, id?: string) {
+    const ownership = owner(identity);
     return this.db.$transaction(async (tx) => {
       if (!id) {
         const conversation = await tx.conversation.create({
-          data: { organizationId: this.organizationId, createdById: userId },
+          data: { organizationId: this.organizationId, ...ownership },
         });
         id = conversation.id;
       }
-      await tx.$queryRaw`SELECT "id" FROM "Conversation" WHERE "id" = ${id} AND "organizationId" = ${this.organizationId} AND "createdById" = ${userId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT "id" FROM "Conversation" WHERE "id" = ${id} AND "organizationId" = ${this.organizationId} FOR UPDATE`;
       const conversation = await tx.conversation.findFirst({
-        where: this.scope({ id, createdById: userId }),
+        where: this.scope({ id, ...ownership }),
       });
       if (!conversation) throw new AppError(404, "Conversation not found.");
       if (conversation.status !== "AI")

@@ -3,7 +3,10 @@ import { authorize } from "@/lib/authorization";
 import { getChatEnv } from "@/lib/chat-env";
 import { logger } from "@/lib/logger";
 import { chatSchema, chatSettingsSchema } from "@/schemas/chat";
-import { ChatRepository } from "@/server/repositories/chat.repository";
+import {
+  ChatRepository,
+  type ChatIdentity,
+} from "@/server/repositories/chat.repository";
 import { retrieve } from "@/server/rag/retrieval";
 import { buildPrompt, generateAnswer } from "@/server/rag/generation";
 import { configuredProviders } from "@/server/providers/llm";
@@ -17,7 +20,11 @@ function repository(actor: Actor) {
   return new ChatRepository(actor.organizationId);
 }
 export async function getChatSettings(actor: Actor) {
-  const settings = await repository(actor).settings();
+  return readProviderSettings(await repository(actor).settings());
+}
+function readProviderSettings(
+  settings: Awaited<ReturnType<ChatRepository["settings"]>>,
+) {
   const saved = chatSettingsSchema.safeParse(
     settings && typeof settings === "object" && !Array.isArray(settings)
       ? settings.chat
@@ -46,16 +53,26 @@ export async function prepareChat(
   signal: AbortSignal,
 ): Promise<AsyncGenerator<ChatEvent>> {
   const repo = repository(actor);
+  return prepareConversation(repo, actor.userId, input, signal);
+}
+
+// Internal entry point shared by authenticated admin and validated widget sessions.
+export async function prepareConversation(
+  repo: ChatRepository,
+  identity: ChatIdentity,
+  input: unknown,
+  signal: AbortSignal,
+): Promise<AsyncGenerator<ChatEvent>> {
   const { question, conversationId } = chatSchema.parse(input);
-  const settings = await getChatSettings(actor);
+  const settings = readProviderSettings(await repo.settings());
   signal.throwIfAborted();
-  const turn = await repo.begin(actor.userId, conversationId);
+  const turn = await repo.begin(identity, conversationId);
   const startedAt = Date.now();
   let sources: Citation[];
   try {
     const previous = turn.history.filter((m) => m.role === "CUSTOMER").at(-1);
     sources = await retrieve(
-      actor.organizationId,
+      repo.organizationId,
       previous
         ? `${previous.content}\nFollow-up question: ${question}`
         : question,
@@ -125,7 +142,7 @@ export async function prepareChat(
     } catch {
       logger.warn(
         {
-          organizationId: actor.organizationId,
+          organizationId: repo.organizationId,
           conversationId: turn.id,
           code: signal.aborted ? "CHAT_ABORTED" : "CHAT_FAILED",
         },

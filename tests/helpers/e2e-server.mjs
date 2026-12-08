@@ -2,8 +2,10 @@ import "dotenv/config";
 import { spawn } from "node:child_process";
 import { startEmbeddingFixture } from "./embedding-fixture.mjs";
 import { chatFixtureHandler } from "./chat-fixture.mjs";
+import { startWidgetHost } from "./widget-host.mjs";
 
 const fixture = await startEmbeddingFixture(chatFixtureHandler());
+const widgetHost = await startWidgetHost();
 const env = {
   ...process.env,
   OPENAI_API_KEY: "test-only-fixture-key",
@@ -15,6 +17,12 @@ const env = {
   CHAT_PROVIDER_ORDER: "openai,gemini",
   RAG_SIMILARITY_THRESHOLD: "0.4",
   AUTH_SECRET: "e2e-test-only-secret-12345678901234567890",
+  WIDGET_RATE_PREFIX: `widget-e2e-${process.pid}`,
+  WIDGET_CHAT_LIMIT: "2",
+  WIDGET_SESSION_LIMIT: "100",
+  WIDGET_READ_LIMIT: "100",
+  WIDGET_RATE_WINDOW_SECONDS: "60",
+  WIDGET_TRUST_PROXY: "false",
   QUEUE_PREFIX: `relay-e2e-${process.pid}`,
   WORKER_PORT: "3102",
   WORKER_CONCURRENCY: "2",
@@ -41,6 +49,7 @@ async function stop() {
   app.kill("SIGTERM");
   worker.kill("SIGTERM");
   await fixture.close();
+  await widgetHost.close();
 }
 for (const child of [worker, app]) {
   child.on("error", () => {

@@ -25,6 +25,7 @@ model Organization {
   invitations      Invitation[]
   knowledgeSources KnowledgeSource[]
   conversations    Conversation[]
+  customers        Customer[]
 }
 
 enum KnowledgeSourceType {
@@ -122,19 +123,36 @@ enum MessageRole {
 model Conversation {
   id             String             @id @default(cuid())
   organizationId String
-  createdById    String
+  createdById    String?
+  customerId     String?
   status         ConversationStatus @default(AI)
   turnId         String?
   busyUntil      DateTime?
   createdAt      DateTime           @default(now())
   updatedAt      DateTime           @updatedAt
   organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  createdBy      User               @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  createdBy      User?              @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  customer       Customer?          @relation(fields: [customerId, organizationId], references: [id, organizationId], onDelete: Cascade)
   messages       Message[]
   usageEvents    UsageEvent[]
 
   @@unique([id, organizationId])
   @@index([organizationId, createdById, updatedAt])
+  @@index([organizationId, customerId, updatedAt])
+}
+
+model Customer {
+  id             String         @id @default(cuid())
+  organizationId String
+  origin         String
+  name           String?
+  email          String?
+  createdAt      DateTime       @default(now())
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  conversations  Conversation[]
+
+  @@unique([id, organizationId])
+  @@index([organizationId])
 }
 
 model Message {

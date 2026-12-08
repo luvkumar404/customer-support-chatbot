@@ -3,6 +3,7 @@ import { z } from "zod";
 import { AppError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
 import { getAuthEnv } from "@/lib/env";
+import { RateLimitError } from "@/server/services/widget-limit.service";
 
 export function assertSameOrigin(request: Request) {
   const origin = request.headers.get("origin");
@@ -59,7 +60,15 @@ export async function api<T>(handler: () => Promise<T>, status = 200) {
     if (error instanceof AppError)
       return Response.json(
         { error: error.message },
-        { status: error.status, headers },
+        {
+          status: error.status,
+          headers: {
+            ...headers,
+            ...(error instanceof RateLimitError
+              ? { "Retry-After": String(error.retryAfter) }
+              : {}),
+          },
+        },
       );
     if (error instanceof z.ZodError)
       return Response.json(

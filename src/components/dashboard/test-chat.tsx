@@ -1,7 +1,9 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { ChatTranscript } from "@/components/chat/transcript";
+import { readChatStream } from "@/lib/read-chat-stream";
 import { Button } from "@/components/ui/button";
-import type { ChatEvent, ChatMessage, ProviderName } from "@/types/chat";
+import type { ChatMessage, ProviderName } from "@/types/chat";
 
 export function TestChat({
   initialOrder,
@@ -80,7 +82,6 @@ export function TestChat({
     ]);
     const controller = new AbortController();
     abort.current = controller;
-    let completed = false;
     try {
       const response = await fetch("/api/chat", {
         method: "POST",
@@ -91,62 +92,42 @@ export function TestChat({
         }),
         signal: controller.signal,
       });
-      if (!response.ok) throw new Error((await response.json()).error);
-      const reader = response.body!.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let boundary: number;
-        while ((boundary = buffer.indexOf("\n\n")) !== -1) {
-          const frame = buffer.slice(0, boundary);
-          buffer = buffer.slice(boundary + 2);
-          if (!frame.startsWith("data: ")) continue;
-          const part: ChatEvent = JSON.parse(frame.slice(6));
-          if (part.type === "error") throw new Error(part.error);
-          if (part.type === "meta") {
-            setConversationId(part.conversationId);
-            setChats((c) =>
-              c.some((item) => item.id === part.conversationId)
-                ? c
-                : [
-                    {
-                      id: part.conversationId,
-                      createdAt: new Date().toISOString(),
-                    },
-                    ...c,
-                  ].slice(0, 20),
-            );
-          }
-          if (part.type === "delta")
-            setMessages((m) =>
-              m.map((item) =>
-                item.id === answerId
-                  ? { ...item, content: item.content + part.text }
-                  : item,
-              ),
-            );
-          if (part.type === "done") {
-            completed = true;
-            setMessages((m) =>
-              m.map((item) =>
-                item.id === answerId
-                  ? { ...item, sources: part.sources }
-                  : item,
-              ),
-            );
-            setNotice(
-              part.handoffSuggested
-                ? "Contact your support team for more help."
-                : `Answered by ${part.provider}.`,
-            );
-          }
+      await readChatStream(response, (part) => {
+        if (part.type === "meta") {
+          setConversationId(part.conversationId);
+          setChats((c) =>
+            c.some((item) => item.id === part.conversationId)
+              ? c
+              : [
+                  {
+                    id: part.conversationId,
+                    createdAt: new Date().toISOString(),
+                  },
+                  ...c,
+                ].slice(0, 20),
+          );
         }
-      }
-      if (!completed)
-        throw new Error("The answer was interrupted. Please retry.");
+        if (part.type === "delta")
+          setMessages((m) =>
+            m.map((item) =>
+              item.id === answerId
+                ? { ...item, content: item.content + part.text }
+                : item,
+            ),
+          );
+        if (part.type === "done") {
+          setMessages((m) =>
+            m.map((item) =>
+              item.id === answerId ? { ...item, sources: part.sources } : item,
+            ),
+          );
+          setNotice(
+            part.handoffSuggested
+              ? "Contact your support team for more help."
+              : `Answered by ${part.provider}.`,
+          );
+        }
+      });
     } catch (e) {
       setError(
         e instanceof Error && e.name !== "AbortError"
@@ -213,45 +194,10 @@ export function TestChat({
           New chat
         </Button>
       </div>
-      <div
-        role="log"
-        aria-label="Chat messages"
-        aria-live="polite"
-        className="min-h-72 space-y-5 rounded-xl border bg-card p-6"
-      >
-        {!messages.length && (
-          <p className="text-sm text-muted-foreground">
-            Try “What is our refund policy?” after adding a knowledge source.
-          </p>
-        )}
-        {messages.map((m) => (
-          <article
-            key={m.id}
-            className={`rounded-lg p-4 ${m.role === "CUSTOMER" ? "ml-8 bg-muted" : "mr-8 border"}`}
-          >
-            <p className="mb-2 text-xs font-semibold text-muted-foreground">
-              {m.role === "CUSTOMER" ? "You" : "Assistant"}
-            </p>
-            <p className="whitespace-pre-wrap text-sm leading-7">
-              {m.content || "Finding an answer…"}
-            </p>
-            {m.sources?.length > 0 && (
-              <div className="mt-4 space-y-2 border-t pt-3">
-                {m.sources.map((s) => (
-                  <details key={s.chunkId} className="text-xs">
-                    <summary className="cursor-pointer font-medium">
-                      [{s.number}] {s.title}
-                    </summary>
-                    <p className="mt-2 whitespace-pre-wrap leading-6 text-muted-foreground">
-                      {s.content}
-                    </p>
-                  </details>
-                ))}
-              </div>
-            )}
-          </article>
-        ))}
-      </div>
+      <ChatTranscript
+        messages={messages}
+        empty="Ask about your ready knowledge sources."
+      />
       {error && (
         <p role="alert" className="text-sm text-red-700">
           {error}

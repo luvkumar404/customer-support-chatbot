@@ -2,7 +2,7 @@
 
 A modular Next.js application for AI and human customer support, built in the gated phases described in [PRD.md](PRD.md).
 
-**Current scope: Phases 0–3.** The app supports authentication, tenant-isolated workspaces, invitations and roles, knowledge ingestion, and an admin test chat with grounded, cited answers, SSE streaming, OpenAI/Gemini fallback, conversation history, and usage tracking. The embeddable widget, live human handoff, tickets, and analytics are upcoming phases.
+**Current scope: Phases 0–4.** The app supports authentication, tenant-isolated workspaces, invitations and roles, knowledge ingestion, grounded streaming chat with provider fallback, and an embeddable website widget with returning-customer sessions and rate limits. Live human handoff, tickets, and analytics are upcoming phases.
 
 ## Local stack
 
@@ -198,7 +198,51 @@ Completed question/answer pairs and their successful provider/model, token count
 | `/api/chat?conversationId=…` | GET        | Read a scoped conversation and persisted messages                       |
 | `/api/chat/settings`         | GET, PATCH | Read or save `{ providerOrder: ["openai", "gemini"] }`                  |
 
-POST emits JSON `data:` frames with `type: "meta"` (conversation ID and retrieved sources), `"delta"` (text), and `"done"` (persisted message ID, actual citations, provider, human-support suggestion). Treat `done` as the only successful completion. Streaming failures emit a sanitized `error` event; request validation/auth failures return normal JSON errors before SSE starts. Disconnects cancel generation and release the turn. Chat endpoints enforce same-origin mutations and OWNER/ADMIN access; public widget authentication and chat rate limiting arrive in Phase 4.
+POST emits JSON `data:` frames with `type: "meta"` (conversation ID and retrieved sources), `"delta"` (text), and `"done"` (persisted message ID, actual citations, provider, human-support suggestion). Treat `done` as the only successful completion. Streaming failures emit a sanitized `error` event; request validation/auth failures return normal JSON errors before SSE starts. Disconnects cancel generation and release the turn. These dashboard chat endpoints enforce same-origin mutations and OWNER/ADMIN access. The widget uses separate public endpoints and customer authentication.
+
+## Website widget
+
+Apply migrations, restart the app, and open **Website widget** in the dashboard as an owner or admin. Set a title, welcome message, brand color, and launcher position. Add exact allowed origins, enable the widget, and save. Origins include scheme and port, for example `https://example.com` or `http://localhost:8080`, with no path, trailing slash, or wildcard. HTTP is supported only on loopback hosts. New workspaces start with the widget disabled and an empty allowlist.
+
+Copy the generated snippet into a plain HTML page before `</body>`:
+
+```html
+<script
+  src="https://YOUR_APP_HOST/widget.js"
+  data-key="YOUR_WIDGET_KEY"
+  async
+></script>
+```
+
+For local testing, serve that HTML file with `python -m http.server 8080`, allow `http://localhost:8080`, and visit it using that exact hostname and port. Set `AUTH_URL` to the app's browser-facing origin so the generated snippet uses a reachable address. With Compose, rebuild the app after code changes; recreate it after environment changes. Configure OpenAI embeddings and at least one generation provider, and wait for your knowledge source to be READY before asking a question.
+
+`public/widget.js` creates an isolated launcher and a responsive `/widget` iframe. The loader supports close/Escape, focus return, bounded resize messages, and left/right placement. It checks both the sender origin and iframe window on messages; the iframe checks the parent window and exact origin. Tokens are sent only through exact-target `postMessage`, never URLs. `/widget` sends an HTTP CSP `frame-ancestors` directive bound to the requested parent origin, while the page validates the widget key, enabled state, and stored origin allowlist before rendering chat.
+
+The host page stores a signed customer token and current conversation ID in localStorage under a key scoped to the app origin and widget key. This avoids third-party cookies and keeps returning visitors' history. If storage is unavailable, the chat works for that page visit. Tokens expire after 30 days and are renewed when the widget reconnects. Expired, deleted, or invalid sessions explicitly start over without carrying a previous conversation ID. Widget keys are public identifiers, not secrets; origin allowlists protect browser embedding rather than authenticate arbitrary non-browser callers.
+
+Customers are distinct from dashboard users. Each conversation has exactly one creator type, enforced by a database constraint; customer foreign keys include the organization ID. Public requests validate the signature, current widget configuration, customer, and origin binding. Customers cannot read another customer's conversations, dashboard test chats, or another organization's history. Disabling the widget or removing an origin invalidates existing sessions on their next request. The widget shows cited document titles; raw retrieved passages are reserved for admin test chat and are omitted from public SSE and history responses. Documents still inform generated answers, so upload only knowledge intended to support customers.
+
+All widget fetches run from the app's iframe with dashboard cookies omitted. No public endpoint enables credentialed cross-origin CORS. Session creation validates the parent origin and is rate limited; chat and history require a signed bearer token. Redis sorted sets and an atomic Lua script enforce sliding windows by widget key plus IP and by customer. Limits are enforced before retrieval/provider calls. Exhaustion returns JSON `429` with `Retry-After`; a Redis outage fails closed with `503`.
+
+| Variable                     | Default        | Purpose                                                                             |
+| ---------------------------- | -------------- | ----------------------------------------------------------------------------------- |
+| `WIDGET_CHAT_LIMIT`          | `20`           | Chat requests per window for each widget/IP and customer bucket                     |
+| `WIDGET_SESSION_LIMIT`       | `30`           | Session requests per window by IP and widget/IP                                     |
+| `WIDGET_READ_LIMIT`          | `60`           | History requests per window for each widget/IP and customer bucket                  |
+| `WIDGET_RATE_WINDOW_SECONDS` | `60`           | Sliding-window duration                                                             |
+| `WIDGET_RATE_PREFIX`         | `relay-widget` | Redis namespace; tests use isolated prefixes                                        |
+| `WIDGET_TRUST_PROXY`         | `false`        | Trust the first `X-Forwarded-For` address only behind an ingress that overwrites it |
+
+Next.js Route Handlers do not expose a reliable direct peer address. With proxy trust disabled, requests conservatively share the `direct` IP bucket within a widget, and session creation also has a shared IP budget. Enable proxy trust only when your ingress strips client-supplied forwarding headers and writes the true client IP; otherwise keep the conservative default. Per-customer limits apply in both modes.
+
+| Widget API             | Method     | Purpose                                                              |
+| ---------------------- | ---------- | -------------------------------------------------------------------- |
+| `/api/widget/settings` | GET, PATCH | Session-authenticated owner/admin configuration and public embed key |
+| `/api/widget/session`  | POST       | `{ key, parentOrigin, token? }`; create or resume a scoped customer  |
+| `/api/widget/chat`     | POST       | Bearer token plus `{ question, conversationId? }`; SSE answer        |
+| `/api/widget/history`  | POST       | Bearer token plus `{ conversationId }`; scoped persisted messages    |
+
+The browser suite serves an actual plain HTML host on port 3200, loads the public script across origins, chats through the iframe, checks appearance and session persistence after reload, verifies denied origins, and asserts `429` plus `Retry-After`. All automated AI calls use local HTTP fixtures. Live provider quality and latency remain manual checks with configured API keys. Human-support suggestions remain informational until Phase 5 implements live handoff.
 
 ## Architecture
 
@@ -214,4 +258,4 @@ LLM, embedding and storage providers, RAG modules, queues, and workers live in t
 
 ## Phase gate
 
-The Phase 2 gate verifies PDF upload → READY with stored 1536-dimensional vectors, tenant/RBAC tests, and the browser suite. Phase 3 tests exercise retrieval relevance and thresholds, tenant/model/source filtering, both SDK streaming protocols, primary-provider failure, citations, history, usage records, and concurrency/cancellation. Automated providers are local fixtures; live provider quality and latency require configured API keys and a manual check in Test chat. Before Phase 4, run all checks and verify a live grounded answer plus fallback with your configured models. This development stack is not a production deployment; account recovery, email ownership verification for self-registered owners, production proxying, TLS, backups, and EC2 delivery remain future work.
+The Phase 2 gate verifies PDF upload → READY with stored 1536-dimensional vectors, tenant/RBAC tests, and the browser suite. Phase 3 tests exercise retrieval relevance, streaming, fallback, citations, history, usage, and cancellation. Phase 4 verifies the public snippet on a separate origin, returning-customer history, appearance settings, origin restrictions, customer isolation, and Redis sliding-window limits. Automated providers are local fixtures; live provider quality and latency require configured API keys and a manual check. Before Phase 5, run all checks and verify your real website origin and live provider configuration. This development stack is not a production deployment; account recovery, email ownership verification for self-registered owners, production proxying, TLS, backups, and EC2 delivery remain future work.
