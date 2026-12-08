@@ -1,0 +1,183 @@
+name: relay-production
+
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+x-runtime: &runtime
+  DATABASE_URL: postgresql://relay_runtime:${POSTGRES_RUNTIME_PASSWORD:?Set POSTGRES_RUNTIME_PASSWORD}@postgres:5432/relay?schema=public
+  REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379
+  DB_POOL_MAX: ${DB_POOL_MAX:-8}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+
+x-knowledge: &knowledge
+  S3_BUCKET: ${S3_BUCKET:?Set S3_BUCKET}
+  S3_REGION: ${S3_REGION:-us-east-1}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-20}
+  MAX_SOURCE_CHUNKS: ${MAX_SOURCE_CHUNKS:-1000}
+  QUEUE_PREFIX: relay-production
+
+x-auth: &auth
+  AUTH_URL: https://${APP_HOST:?Set APP_HOST}
+  AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET}
+  SOCKET_PUBLIC_URL: https://${APP_HOST:?Set APP_HOST}
+  SOCKET_REDIS_PREFIX: relay-production-live
+  WIDGET_TRUST_PROXY: "true"
+  WIDGET_RATE_PREFIX: relay-production-widget
+
+x-service: &service
+  restart: unless-stopped
+  init: true
+  logging: *logging
+
+x-health: &health
+  interval: 10s
+  timeout: 8s
+  start_period: 20s
+  retries: 5
+
+services:
+  postgres:
+    <<: *service
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: relay
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: relay
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      <<: *health
+      test: ["CMD", "pg_isready", "-U", "relay", "-d", "relay"]
+
+  redis:
+    <<: *service
+    image: redis:7.4-alpine
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+    command:
+      [
+        "sh",
+        "-ec",
+        'exec redis-server --appendonly yes --requirepass "$$REDISCLI_AUTH"',
+      ]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      <<: *health
+      test: ["CMD", "redis-cli", "ping"]
+
+  migrate:
+    image: ${OPS_IMAGE:?Set OPS_IMAGE}
+    environment:
+      <<: *runtime
+      DATABASE_URL: postgresql://relay:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/relay?schema=public
+      POSTGRES_RUNTIME_PASSWORD: ${POSTGRES_RUNTIME_PASSWORD:?Set POSTGRES_RUNTIME_PASSWORD}
+    command: ["sh", "-ec", "npm run db:deploy && node scripts/configure-db.mjs"]
+    logging: *logging
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  app:
+    <<: *service
+    image: ${APP_IMAGE:?Set APP_IMAGE}
+    environment:
+      <<: [*runtime, *knowledge, *auth]
+      SMTP_URL: ${SMTP_URL:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      OPENAI_CHAT_MODEL: ${OPENAI_CHAT_MODEL:-gpt-4.1-mini}
+      GOOGLE_GENERATIVE_AI_API_KEY: ${GOOGLE_GENERATIVE_AI_API_KEY:-}
+      GEMINI_CHAT_MODEL: ${GEMINI_CHAT_MODEL:-gemini-3.8-flash}
+      CHAT_PROVIDER_ORDER: ${CHAT_PROVIDER_ORDER:-openai,gemini}
+      LLM_PRICING_JSON: ${LLM_PRICING_JSON:-}
+      WIDGET_CHAT_LIMIT: ${WIDGET_CHAT_LIMIT:-20}
+      WIDGET_READ_LIMIT: ${WIDGET_READ_LIMIT:-60}
+      WIDGET_SESSION_LIMIT: ${WIDGET_SESSION_LIMIT:-30}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      <<: *health
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+    stop_grace_period: 30s
+
+  worker:
+    <<: *service
+    image: ${OPS_IMAGE:?Set OPS_IMAGE}
+    environment:
+      <<: [*runtime, *knowledge]
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      <<: *health
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3002/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+    stop_grace_period: 35s
+
+  websocket:
+    <<: *service
+    image: ${OPS_IMAGE:?Set OPS_IMAGE}
+    command: ["node", "--import", "tsx", "src/server/websocket/index.ts"]
+    environment:
+      <<: [*runtime, *auth]
+      SOCKET_HOST: 0.0.0.0
+      WIDGET_READ_LIMIT: ${WIDGET_READ_LIMIT:-60}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      <<: *health
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+    stop_grace_period: 20s
+
+  nginx:
+    <<: *service
+    image: nginx:1.28-alpine
+    environment:
+      APP_HOST: ${APP_HOST:?Set APP_HOST}
+      NGINX_ENVSUBST_FILTER: "^APP_HOST$$"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/production.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./nginx/proxy.conf:/etc/nginx/relay-proxy.conf:ro
+      - ${TLS_DIR:-/etc/letsencrypt}:/etc/letsencrypt:ro
+      - ${ACME_WEBROOT:-/var/lib/relay/acme}:/var/www/acme:ro
+    depends_on:
+      app: { condition: service_healthy }
+      websocket: { condition: service_healthy }
+    healthcheck:
+      <<: *health
+      test:
+        ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/health"]
+
+volumes:
+  postgres_data:
+  redis_data:

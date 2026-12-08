@@ -1,0 +1,42 @@
+resolver 127.0.0.11 valid=10s ipv6=off;
+upstream relay_app {
+    zone relay_app 64k;
+    server app:3000 resolve;
+}
+upstream relay_socket {
+    zone relay_socket 64k;
+    server websocket:3001 resolve;
+}
+map $http_upgrade $relay_upgrade {
+    default upgrade;
+    '' close;
+}
+map $uri $relay_frame_policy {
+    default DENY;
+    /widget "";
+}
+map $scheme $relay_hsts {
+    default "";
+    https "max-age=31536000";
+}
+server {
+    listen 8080 ssl;
+    ssl_certificate /tls/cert.pem;
+    ssl_certificate_key /tls/key.pem;
+    include /etc/nginx/relay-proxy.conf;
+}
+server {
+    listen 8443 ssl;
+    ssl_certificate /tls/cert.pem;
+    ssl_certificate_key /tls/key.pem;
+    client_max_body_size 100m;
+    location / {
+        set $object_store storage:9000;
+        proxy_set_header Host $http_host;
+        proxy_pass http://$object_store;
+    }
+}
+server {
+    listen 127.0.0.1:8081;
+    location = /health { proxy_pass http://relay_app/api/health; }
+}

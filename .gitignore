@@ -1,13 +1,29 @@
+# Dependencies and build output
 node_modules/
 .npm-cache/
 .next/
 out/
+src/generated/
+*.tsbuildinfo
+next-env.d.ts
+
+# Test reports and temporary release projects
 coverage/
 playwright-report/
 test-results/
+.relay-gate-*/
+
+# Local configuration and deployment artifacts
 .env*
 !.env.example
-*.tsbuildinfo
-next-env.d.ts
-src/generated/
+!.env.production.example
+images.env
+backup.env
+/backups/
+*.dump
+*.dump.sha256
+
+# Logs and system metadata
 *.log
+.DS_Store
+Thumbs.db

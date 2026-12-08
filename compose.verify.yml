@@ -1,0 +1,124 @@
+# For the disposable release gate only. Always combine with compose.production.yml.
+x-fixture-s3: &fixture-s3
+  S3_ENDPOINT: http://storage:9000
+  S3_PUBLIC_ENDPOINT: https://nginx:8443
+  AWS_ACCESS_KEY_ID: relay-local
+  AWS_SECRET_ACCESS_KEY: relay-local-storage-password
+  OPENAI_BASE_URL: http://fixtures:3201/v1
+  OPENAI_API_KEY: fixture-only
+
+services:
+  storage:
+    image: rustfs/rustfs:1.0.7
+    environment:
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: :9000
+      RUSTFS_ACCESS_KEY: relay-local
+      RUSTFS_SECRET_KEY: relay-local-storage-password
+      RUSTFS_CORS_ALLOWED_ORIGINS: https://nginx:8080
+    volumes:
+      - storage_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  storage-init:
+    image: ${OPS_IMAGE}
+    command: ["npm", "run", "storage:init"]
+    environment:
+      <<: *fixture-s3
+      S3_BUCKET: ${S3_BUCKET}
+    depends_on:
+      storage: { condition: service_healthy }
+
+  app:
+    environment:
+      <<: *fixture-s3
+      AUTH_URL: https://nginx:8080
+      SOCKET_PUBLIC_URL: https://nginx:8080
+      OPENAI_CHAT_MODEL: fixture-primary-down
+      GOOGLE_GENERATIVE_AI_API_KEY: fixture-only
+      GOOGLE_GENERATIVE_AI_BASE_URL: http://fixtures:3201/v1beta
+      GEMINI_CHAT_MODEL: fixture-gemini
+      CHAT_PROVIDER_ORDER: openai,gemini
+      WIDGET_CHAT_LIMIT: "2"
+      WIDGET_READ_LIMIT: "100"
+      WIDGET_SESSION_LIMIT: "100"
+      SMTP_URL: ""
+      EMAIL_FROM: ""
+    depends_on:
+      storage-init: { condition: service_completed_successfully }
+      fixtures: { condition: service_healthy }
+
+  worker:
+    environment: *fixture-s3
+    depends_on:
+      storage-init: { condition: service_completed_successfully }
+      fixtures: { condition: service_healthy }
+
+  websocket:
+    environment:
+      AUTH_URL: https://nginx:8080
+      SOCKET_PUBLIC_URL: https://nginx:8080
+      WIDGET_READ_LIMIT: "100"
+
+  nginx:
+    ports: !reset []
+    volumes: !override
+      - ./nginx/verify.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./nginx/proxy.conf:/etc/nginx/relay-proxy.conf:ro
+      - ${VERIFY_TLS_DIR:?Set VERIFY_TLS_DIR}:/tls:ro
+    healthcheck:
+      test:
+        ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/health"]
+
+  fixtures:
+    image: ${VERIFY_IMAGE:?Set VERIFY_IMAGE}
+    command: ["node", "tests/helpers/release-fixtures.mjs"]
+    environment:
+      E2E_APP_ORIGIN: https://nginx:8080
+      FIXTURE_TLS_DIR: /tls
+    volumes:
+      - ${VERIFY_TLS_DIR:?Set VERIFY_TLS_DIR}:/tls:ro
+    networks:
+      default:
+        aliases: [other-site]
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3201/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+
+  browser:
+    image: ${VERIFY_IMAGE:?Set VERIFY_IMAGE}
+    environment:
+      CI: "true"
+      E2E_APP_ORIGIN: https://nginx:8080
+      E2E_WIDGET_ORIGIN: https://fixtures:3200
+      E2E_DENIED_ORIGIN: https://other-site:3200
+      NODE_EXTRA_CA_CERTS: /tls/cert.pem
+      DATABASE_URL: postgresql://relay:${POSTGRES_PASSWORD}@postgres:5432/unused
+      TEST_DATABASE_URL: postgresql://relay:${POSTGRES_PASSWORD}@postgres:5432/relay?schema=public
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      S3_BUCKET: ${S3_BUCKET}
+      S3_REGION: us-east-1
+      S3_ENDPOINT: http://storage:9000
+      AWS_ACCESS_KEY_ID: relay-local
+      AWS_SECRET_ACCESS_KEY: relay-local-storage-password
+      E2E_DEPLOYED: "1"
+      LOAD_CONCURRENCY: ${LOAD_CONCURRENCY:-8}
+    volumes:
+      - ${VERIFY_TLS_DIR:?Set VERIFY_TLS_DIR}:/tls:ro
+    shm_size: 512mb
+    profiles: [test]
+
+volumes:
+  storage_data:

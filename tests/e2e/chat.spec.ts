@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import { getPrisma } from "../../src/lib/prisma";
 import { getStorage } from "../../src/server/providers/storage/s3";
 
-const origin = "http://127.0.0.1:3100";
+import { appOrigin as origin } from "../helpers/browser-origins";
 const email = `chat-${randomUUID()}@example.test`;
 const password = "chat browser test passphrase 2026";
 test.afterAll(async () => {

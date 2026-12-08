@@ -4,7 +4,7 @@ import { getPrisma } from "../../src/lib/prisma";
 import { getStorage } from "../../src/server/providers/storage/s3";
 import { samplePdf } from "../helpers/documents";
 
-const origin = "http://127.0.0.1:3100";
+import { appOrigin as origin } from "../helpers/browser-origins";
 const emails: string[] = [];
 const password = "knowledge browser test password 2026";
 async function account(page: Page, organizationName: string) {

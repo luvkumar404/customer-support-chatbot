@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { getPrisma } from "../../src/lib/prisma";
 import { defaultWidgetSettings } from "../../src/schemas/widget";
-const origin = "http://127.0.0.1:3100";
-const host = "http://127.0.0.1:3200";
+import { appOrigin as origin } from "../helpers/browser-origins";
+import { widgetOrigin as host } from "../helpers/browser-origins";
 const email = `tickets-${randomUUID()}@example.test`;
 const password = "ticket browser test password 2026";
 test.afterAll(async () => {

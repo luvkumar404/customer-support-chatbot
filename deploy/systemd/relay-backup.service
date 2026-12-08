@@ -1,0 +1,8 @@
+[Unit]
+Description=Back up Relay PostgreSQL
+
+[Service]
+Type=oneshot
+EnvironmentFile=-%h/relay/backup.env
+ExecStart=/bin/bash %h/relay/current/scripts/backup-postgres.sh
+UMask=0077

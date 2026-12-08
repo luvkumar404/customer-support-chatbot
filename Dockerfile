@@ -14,10 +14,17 @@ COPY . .
 RUN npm run build
 
 FROM dependencies AS worker
-COPY . .
+COPY src ./src
+COPY tsconfig.json ./
+COPY scripts/init-storage.ts scripts/configure-db.mjs ./scripts/
 ENV NODE_ENV=production
 USER node
 CMD ["node", "--import", "tsx", "src/server/workers/index.ts"]
+
+FROM dependencies AS verification
+RUN npx playwright install --with-deps chromium
+COPY . .
+CMD ["npx", "playwright", "test", "--workers=1"]
 
 FROM base AS runner
 ENV NODE_ENV=production
@@ -27,4 +34,5 @@ COPY --from=builder --chown=node:node /app/public ./public
 USER node
 EXPOSE 3000
 ENV HOSTNAME=0.0.0.0
+ENV PORT=3000
 CMD ["node", "server.js"]

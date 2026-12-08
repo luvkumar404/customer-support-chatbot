@@ -1,6 +1,12 @@
 import { createServer } from "node:http";
-export async function startWidgetHost(port = 3200) {
-  const server = createServer((request, response) => {
+import { createServer as createTlsServer } from "node:https";
+export async function startWidgetHost(
+  port = 3200,
+  appOrigin = "http://127.0.0.1:3100",
+  tls,
+) {
+  const snippet = new URL("/widget.js", appOrigin).href;
+  const respond = (request, response) => {
     const key = new URL(request.url, "http://localhost").searchParams.get(
       "key",
     );
@@ -14,9 +20,10 @@ export async function startWidgetHost(port = 3200) {
         "Cache-Control": "no-store",
       })
       .end(
-        `<!doctype html><html lang="en"><head><title>Widget test website</title><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><h1>A separate website</h1><p>This plain HTML page embeds Relay using only its public snippet.</p><script src="http://127.0.0.1:3100/widget.js" data-key="${key}" async></script></body></html>`,
+        `<!doctype html><html lang="en"><head><title>Widget test website</title><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><h1>A separate website</h1><p>This plain HTML page embeds Relay using only its public snippet.</p><script src="${snippet}" data-key="${key}" async></script></body></html>`,
       );
-  });
+  };
+  const server = tls ? createTlsServer(tls, respond) : createServer(respond);
   await new Promise((resolve) => server.listen(port, resolve));
   return {
     close: () => {

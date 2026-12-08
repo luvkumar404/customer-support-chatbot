@@ -1,8 +1,10 @@
 # Customer Support Platform
 
-A modular Next.js application for AI and human customer support, built in the gated phases described in [PRD.md](PRD.md).
+Customer Support Platform (Relay) is a Next.js application for AI and human support. It combines a website widget, knowledge-backed chat, live agent handoff, tickets, and workspace analytics.
 
-**Current scope: Phases 0–7.** The app supports authentication, tenant-isolated workspaces, knowledge ingestion, streaming AI chat, the embeddable widget, live human handoff, tickets, analytics, customer satisfaction feedback, and locally served OpenAPI documentation. Production deployment remains the next phase.
+[Local setup](#local-stack) · [Checks](#checks) · [Configuration](#configuration) · [EC2 deployment](#phase-8-deployment) · [Product requirements](PRD.md)
+
+The Phase 8 stack has passed local verification. A tagged EC2 release and its live checks are still pending.
 
 ## Local stack
 
@@ -19,7 +21,7 @@ Paste the generated value into `AUTH_SECRET` in `.env`, then start the stack:
 docker compose up --build
 ```
 
-Set `OPENAI_API_KEY` in `.env` for live document embeddings, then open <http://localhost:3000> and create a workspace. Compose starts PostgreSQL with pgvector, Redis, RustFS (local S3-compatible storage), the application, and an independent BullMQ worker. One-shot services apply migrations and initialize the local bucket. Database and object-store credentials are for development only; published ports bind to localhost and named volumes preserve data. `/setup` retains the infrastructure status page; `/api/health` remains public for health monitoring.
+Set `OPENAI_API_KEY` in `.env` for live document embeddings, then open <http://localhost:3000> and create a workspace. Compose starts the app, worker, Socket.IO server, PostgreSQL with pgvector, Redis, and RustFS for local object storage. Setup jobs apply migrations and create the local bucket. Published ports bind to localhost, and named volumes preserve data. Open `/setup` for infrastructure status or `/api/docs` for Swagger UI.
 
 The local storage API is at port 9000 and its console is at <http://localhost:9001>. Native app/worker code uses `S3_ENDPOINT`; upload URLs use `S3_PUBLIC_ENDPOINT`, which must be reachable from the browser. Changing `.env` requires recreating app and worker containers: `docker compose up -d app worker`. Without an OpenAI key, the dashboard displays a configuration notice and processing fails with a message explaining how to configure it; no synthetic embeddings are used in the application.
 
@@ -61,12 +63,14 @@ npm run format:check
 npm run build
 ```
 
-For the browser tests, run PostgreSQL and Redis, apply migrations, then build, install Chromium, and run Playwright:
+For native browser tests, start the local dependencies, initialize object storage, build the app, and install Chromium:
 
 ```sh
+docker compose up -d postgres redis storage
+npm run storage:init
 npm run build
 npx playwright install chromium
-npm run test:e2e
+npm run test:e2e -- --workers=1
 ```
 
 Playwright starts the production build on port 3100, an independent worker, and isolated HTTP embedding and LLM fixtures. It covers authentication, invitations, role changes, tenant isolation, PDF upload → READY, reprocessing, failures, pasted text, deletion, and chat streaming with citations, Gemini fallback, saved history, and access controls. Integration tests use real S3-compatible storage, Redis/BullMQ, and PostgreSQL, with embedding and LLM HTTP providers replaced. SMTP is disabled and no automated test sends data to OpenAI or Google. Integration and browser harnesses use explicit test-only authentication secrets.
@@ -77,15 +81,16 @@ To verify the actual provider, start the normal worker with a real OpenAI key an
 
 ## Configuration
 
-| Variable       | Purpose                                                                                              |
-| -------------- | ---------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL` | Required PostgreSQL connection string                                                                |
-| `REDIS_URL`    | Required Redis connection string; `rediss://` enables TLS                                            |
-| `LOG_LEVEL`    | Pino log level, defaults to `info`                                                                   |
-| `AUTH_SECRET`  | Required; unique secret of at least 32 characters for Auth.js sessions                               |
-| `AUTH_URL`     | Public app URL, used by Auth.js and invitation links; defaults to `http://localhost:3000` in Compose |
-| `SMTP_URL`     | Optional SMTP connection URL, e.g. `smtps://user:password@mail.example.com:465`                      |
-| `EMAIL_FROM`   | Sender email address, required when SMTP is configured                                               |
+| Variable       | Purpose                                                                         |
+| -------------- | ------------------------------------------------------------------------------- |
+| `DATABASE_URL` | Required PostgreSQL connection string                                           |
+| `REDIS_URL`    | Required Redis connection string; `rediss://` enables TLS                       |
+| `LOG_LEVEL`    | Pino log level, defaults to `info`                                              |
+| `AUTH_SECRET`  | Required; unique secret of at least 32 characters for Auth.js sessions          |
+| `AUTH_URL`     | Canonical app URL for Auth.js, invitation links, and mutation origin checks     |
+| `SMTP_URL`     | Optional SMTP connection URL, e.g. `smtps://user:password@mail.example.com:465` |
+| `EMAIL_FROM`   | Sender email address, required when SMTP is configured                          |
+| `DB_POOL_MAX`  | Maximum PostgreSQL connections per process, defaults to 8                       |
 
 Environment validation is lazy so builds do not require live infrastructure. Runtime failures expose field names only. Never commit secrets or `.env` files.
 
@@ -105,7 +110,7 @@ Knowledge configuration is validated separately at runtime:
 | `QUEUE_PREFIX`                                                    | Redis namespace; defaults to `relay`; tests use isolated namespaces                                 |
 | `TEST_DATABASE_URL`                                               | Optional isolated database for integration/browser tests                                            |
 
-The Compose storage settings target the local RustFS service. For AWS deployment, replace the app/worker S3 environment with your bucket/region and IAM credentials, remove endpoint overrides, and omit local storage services. Configure bucket CORS for the application origin, `PUT`, and the `content-type` and `x-amz-checksum-sha256` headers. Keep the bucket private and configure a one-day lifecycle expiration on `uploads/` for abandoned/replayed staging uploads. The server needs bucket health access and object read/write/delete access to its knowledge and staging prefixes. Application secrets are runtime environment values and are not baked into images.
+The Compose storage settings target the local RustFS service. For AWS deployment, use the dedicated production Compose file and configure the bucket and region as described below. Configure bucket CORS for the application origin, `PUT`, and the `content-type` and `x-amz-checksum-sha256` headers. Keep the bucket private and configure a one-day lifecycle expiration on `uploads/` for abandoned/replayed staging uploads. The server needs bucket health access and object read/write/delete access to its knowledge and staging prefixes. Application secrets are runtime environment values and are not baked into images.
 
 Prisma's configuration dependency is overridden to Effect 3.22.1 to address [GHSA-7589-6fvf-x4pw](https://github.com/advisories/GHSA-7589-6fvf-x4pw). Review this override when upgrading Prisma.
 
@@ -267,7 +272,7 @@ Database outbox records contain conversation IDs and are written in the same tra
 | `SOCKET_PUBLIC_URL`   | `http://localhost:3001` | Browser-visible endpoint; runtime configuration, not a build-time public secret |
 | `SOCKET_REDIS_PREFIX` | `relay-live`            | Shared adapter namespace for instances serving the same application             |
 
-For HTTPS deployments, configure a reachable HTTPS/WSS endpoint using the same app hostname. Reverse proxying, TLS, and production delivery remain Phase 8. Keep Redis on trusted private infrastructure. Native `/health` checks PostgreSQL plus adapter Redis connectivity; Compose includes health checks and restart policies for the websocket process.
+The [Phase 8 deployment](#phase-8-deployment) shares one HTTPS origin for the app and live WebSocket connections. Redis stays on private infrastructure. Native `/health` checks PostgreSQL and Redis adapter connectivity. Compose includes health checks and restart policies for the websocket process.
 
 | API                      | Method     | Purpose                                                                      |
 | ------------------------ | ---------- | ---------------------------------------------------------------------------- |
@@ -325,9 +330,9 @@ Phase 6 tests cover automatic offline/contact tickets, duplicate prevention, man
 
 LLM, embedding and storage providers, RAG modules, queues, workers, and the Socket.IO server live in their own modules. Background workers and WebSockets are independent Node processes in this repository; no Express server or monorepo tooling is introduced. SQL migrations retain the vector index, conversation identity/capacity checks, and the column-specific `ON DELETE SET NULL (assignedAgentId)` behavior that Prisma cannot fully model.
 
-## Phase gate
+## Analytics and API documentation
 
-Phase 7 adds `/dashboard/analytics` for owners/admins and public API documentation at `/api/docs` (specification: `/api/docs/openapi.json`). Swagger assets are served locally and included in standalone builds. Sign in through the app to try protected endpoints; widget endpoints require a scoped widget bearer token and application Origin. Auth.js protocol endpoints retain their own CSRF/form workflow.
+Owners and admins can open `/dashboard/analytics`. Swagger UI is at `/api/docs`, with the Zod-generated OpenAPI specification at `/api/docs/openapi.json`. Sign in to try protected dashboard endpoints. Widget endpoints require a scoped bearer token and the application origin. Auth.js endpoints use their own CSRF and form flow.
 
 Analytics dates are inclusive UTC calendar dates, limited to 366 days, defaulting to the last 30 days. The app persists report requests; the standalone worker picks them up every five seconds and retries failed computations on subsequent passes. Reports use a repeatable-read database snapshot, refresh on access after 60 seconds, and have an additional 30-second Redis cache. A saved report remains readable during cache outages. Keep `npm run worker` running; a new report shows a pending state until computed.
 
@@ -337,6 +342,49 @@ Ticket volume counts tickets created in the range. **Current backlog** counts al
 
 Usage includes completed AI generations, including admin test chats, grouped by provider and model. It excludes embeddings, failed calls, and cancelled generations. Missing token counts and unpriced calls are reported explicitly. Optionally set `LLM_PRICING_JSON` to a JSON map such as `{"provider:model":{"inputPerMillion":2,"outputPerMillion":8}}` using your actual USD prices; these example numbers are illustrative. Estimates are persisted per completed generation and do not change when configuration changes. Historical unpriced calls remain unknown; known cost is a partial total when unpriced calls exist. Configure the same value in the application process that handles chat.
 
-After pulling Phase 7, run `npm install`, `npm run db:deploy`, and rebuild/restart the application, worker, and websocket processes. Tests cover seeded metric correctness, UTC boundaries, tenant/RBAC isolation, one-time feedback, worker reports, route documentation coverage, Swagger assets in the standalone app, and widget feedback across reloads.
+Integration tests compare analytics against seeded data and check UTC boundaries and tenant access. Browser tests cover saved feedback across reloads and Swagger UI in the standalone build.
 
-The Phase 2 gate verifies PDF upload → READY with stored vectors and tenant/RBAC checks. Phases 3–4 verify streaming, fallback, the public widget, customer isolation, and rate limits. Phase 5 verifies live handoff, assignment, replies, and persisted history. Phase 6 verifies that an offline-hours request produces a ticket an agent can work to resolution, with contact capture, internal notes, audit history, and concurrency protection. Automated AI providers are local fixtures; live quality and latency still require configured API keys and a manual check. Phase 7 verifies seeded analytics, customer feedback and API documentation. Before Phase 8, run all checks and verify the workflows on your actual app/widget origins. This development stack is not a production deployment; account recovery, email ownership verification for self-registered owners, production proxying, TLS, backups, and EC2 delivery remain future work.
+## Phase 8 deployment
+
+The production stack runs on a single x86-64 Linux EC2 host. Nginx serves HTTPS and routes web/API traffic to the standalone Next.js app and `/socket.io/` to the realtime process. The worker handles ingestion and analytics. PostgreSQL and Redis have private Compose networking and persistent volumes. Knowledge files go to private AWS S3. The app, worker and websocket use a restricted PostgreSQL login. A separate owner runs migrations. The local development Compose file is still available for direct ports and RustFS.
+
+### Verify locally
+
+```sh
+docker build --target runner -t relay-app:local .
+docker build --target worker -t relay-ops:local .
+docker build --target verification -t relay-verify:local .
+npm run verify:release -- --load
+```
+
+The gate creates a separate Compose project with private PostgreSQL, Redis, and RustFS, a temporary TLS certificate, and deterministic provider fixtures. It runs the full Playwright suite through Nginx and removes the disposable volumes afterward. It uses the production app and worker images. The verification image supplies browsers and fixtures, and stays outside the live stack. The optional load run measures first SSE delta, stream completion, Socket.IO handshake, and conversation join p95 under concurrent chat. Set `LOAD_CONCURRENCY` (1–24, default 8) to vary the sample. These timings measure the app and proxy with fixtures. Measure live provider latency independently.
+
+The local verification run passed all 12 browser tests, restored a PostgreSQL dump into a fresh database, and completed 8 of 8 concurrent chat and WebSocket sessions. With fixture providers, p95 was 1.42 seconds to the first streamed text and 193 milliseconds to connect a WebSocket.
+
+Start with `DB_POOL_MAX=8` per process and `WORKER_CONCURRENCY=2`. Budget connections across all app, websocket and worker replicas, plus migration and backup clients. Increase worker concurrency after checking queue age, Postgres connections, retries, provider limits, and available memory. Run one Socket.IO replica on this Compose stack. Horizontal scaling needs a separate capacity check and affinity if HTTP polling is enabled at the edge.
+
+### Prepare EC2
+
+1. Install current Docker Engine, Docker Compose 2.24.4 or newer, Node.js 22.12+, Bash, curl, and Certbot. Attach an encrypted EBS volume for persistent data and backups. Allow inbound 80/443 and restrict SSH to the release runner's network. Point the canonical DNS hostname at the instance. The GitHub runner must be able to reach SSH and the public HTTPS health endpoint. Use a runner with known egress if your security group requires a fixed source address.
+2. Create a private S3 knowledge bucket and grant the instance role bucket health and scoped read, write, and delete permissions. Configure `PUT` CORS for exactly `https://APP_HOST` with `content-type` and `x-amz-checksum-sha256` allowed. Stage uploads expire under `uploads/` after one day. Enable object versioning for recovery. Use IMDSv2 and verify the AWS SDK in Docker can reach the instance role credentials. On a single Docker bridge this can require an IMDS response hop limit of 2.
+3. Install the TLS certificate and its chain in `/etc/letsencrypt/live/APP_HOST/`. Before the proxy exists, issue it with Certbot standalone on port 80 or a DNS challenge. Create the ACME webroot directory if using webroot renewal. For renewal, run Certbot against the mounted webroot and reload Nginx with `docker compose exec -T nginx nginx -s reload` from the current release using the Compose flags below. Check certificate renewal before launch.
+4. Give a dedicated deploy user access to Docker and create `~/relay` for its releases. Docker daemon access grants host-level control. Copy [.env.production.example](.env.production.example) to `~/relay/.env`, mode 0600. Set the hostname, bucket, region and runtime keys. Generate distinct values for `AUTH_SECRET`, `POSTGRES_PASSWORD`, `POSTGRES_RUNTIME_PASSWORD`, and `REDIS_PASSWORD` using `openssl rand -hex 32` once per value. Preserve the database bootstrap password with the volume. For private GHCR packages, authenticate Docker as the deploy user with a read-only package credential kept on the host.
+5. Configure the GitHub `production` Environment. Set variables `EC2_HOST`, `EC2_USER`, `RELAY_PUBLIC_URL` and secrets `EC2_SSH_KEY`, `EC2_KNOWN_HOSTS`. Verify the host key out of band before saving the OpenSSH known-hosts line. Restrict who can create release tags and use GitHub Environment approval if required by your release process.
+
+### Release and recover
+
+A `vX.Y.Z` tag starts the [EC2 release workflow](.github/workflows/release.yml). It builds and pushes separate app, operations and verification images to GHCR. The host pulls by digest and runs the disposable release gate on EC2. A passing gate is followed by a pre-migration backup for an existing deployment, migration, service health checks and an HTTPS smoke check. Review migrations for compatibility with the previous app before releasing. The workflow updates `~/relay/current` after the Compose health checks pass.
+
+From a release directory on the server, use:
+
+```bash
+compose=(docker compose --project-name relay-production \
+  --env-file "$HOME/relay/.env" --env-file images.env -f compose.production.yml)
+"${compose[@]}" ps
+"${compose[@]}" logs --tail 80 app worker websocket nginx
+"${compose[@]}" exec -T nginx nginx -t
+```
+
+Logs rotate at five files of 10 MB per service. Nginx access logs omit query strings and invitation tokens. Web/API mutations accept the canonical `AUTH_URL` origin. Socket.IO validates that same origin and current tenant membership or widget permission. The public reverse proxy replaces client-supplied forwarded IP headers. Keep Nginx as the only public ingress. The widget retains its per-site `frame-ancestors` policy while other routes deny framing. The npm advisory check runs during release. Tenant isolation, role changes, token ownership and origin restrictions are exercised in the automated suites. Self-registered owners still lack email verification and account recovery.
+
+Install the nightly timer under the deploy user or schedule `bash "$HOME/relay/current/scripts/backup-postgres.sh"` with your existing scheduler. For systemd, copy the two files from `~/relay/current/deploy/systemd/` to `~/.config/systemd/user/`, enable linger for the deploy user, and run `systemctl --user daemon-reload` followed by `systemctl --user enable --now relay-backup.timer`. Put the optional S3 destination in `~/relay/backup.env`. The script creates a custom-format dump, checks its archive listing, writes a SHA-256 sidecar and retains 14 days locally. Configure `RELAY_BACKUP_S3=s3://private-bucket/prefix` with a backup-only IAM permission and bucket encryption/lifecycle for off-host retention. Monitor the scheduled job and periodically restore a dump into a disposable Postgres instance with the same pgvector image and roles. Verify the checksum before restoring. Preserve S3 object versions separately. For an app rollback with a compatible schema, open the previous release directory and use its Compose command above with `up -d --no-deps --wait app worker websocket nginx`. Restore the database from backup only as part of a planned recovery with writes stopped and with the corresponding S3 object versions available.

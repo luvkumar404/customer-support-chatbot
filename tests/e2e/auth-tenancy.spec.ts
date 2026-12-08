@@ -9,7 +9,7 @@ import { getPrisma } from "../../src/lib/prisma";
 
 const password = "playwright test passphrase 2026";
 const emails: string[] = [];
-const origin = "http://127.0.0.1:3100";
+import { appOrigin as origin } from "../helpers/browser-origins";
 const uniqueEmail = (prefix: string) => {
   const email = `${prefix}-${randomUUID()}@example.test`;
   emails.push(email);

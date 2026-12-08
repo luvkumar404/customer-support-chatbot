@@ -1,3 +1,4 @@
+import { appOrigin } from "../helpers/browser-origins";
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { getPrisma } from "../../src/lib/prisma";
@@ -23,7 +24,7 @@ test("owner sees worker analytics, date validation, and locally served interacti
   expect(
     (
       await page.request.post("/api/auth/register", {
-        headers: { origin: "http://127.0.0.1:3100" },
+        headers: { origin: appOrigin },
         data: {
           email,
           password,

@@ -17,6 +17,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
+    "verify:release": "node scripts/verify-release.mjs",
     "pretest:e2e": "node scripts/prepare-test-database.mjs",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "pretest:integration": "node scripts/prepare-test-database.mjs",

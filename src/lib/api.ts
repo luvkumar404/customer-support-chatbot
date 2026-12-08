@@ -7,11 +7,7 @@ import { RateLimitError } from "@/server/services/widget-limit.service";
 
 export function assertSameOrigin(request: Request) {
   const origin = request.headers.get("origin");
-  const allowed = [
-    new URL(request.url).origin,
-    new URL(getAuthEnv().AUTH_URL).origin,
-  ];
-  if (!origin || !allowed.includes(origin))
+  if (origin !== new URL(getAuthEnv().AUTH_URL).origin)
     throw new AppError(403, "Request origin is not allowed.");
 }
 

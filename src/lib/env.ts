@@ -13,6 +13,7 @@ export const envSchema = z.object({
   REDIS_URL: z
     .url()
     .refine((value) => /^rediss?:/.test(value), "Must be a Redis URL"),
+  DB_POOL_MAX: z.coerce.number().int().min(1).max(50).default(8),
   LOG_LEVEL: z
     .enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"])
     .default("info"),

@@ -2,8 +2,11 @@ import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { getPrisma } from "../../src/lib/prisma";
 import { getStorage } from "../../src/server/providers/storage/s3";
-const appOrigin = "http://127.0.0.1:3100";
-const hostOrigin = "http://127.0.0.1:3200";
+import {
+  appOrigin,
+  widgetOrigin as hostOrigin,
+  deniedWidgetOrigin,
+} from "../helpers/browser-origins";
 const email = `widget-${randomUUID()}@example.test`;
 const password = "widget browser test passphrase 2026";
 test.afterAll(async () => {
@@ -165,7 +168,7 @@ test("plain HTML snippet supports cited chat, returning visitors, appearance, or
       `frame-ancestors ${hostOrigin};`,
     );
     const denied = await context.newPage();
-    await denied.goto(`http://localhost:3200/?key=${key}`);
+    await denied.goto(`${deniedWidgetOrigin}/?key=${key}`);
     await denied.getByRole("button", { name: "Open support chat" }).click();
     await expect(
       denied

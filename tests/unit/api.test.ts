@@ -17,6 +17,20 @@ describe("API boundaries", () => {
     expect(() =>
       assertSameOrigin(new Request("http://localhost:3000/api/agents")),
     ).toThrow();
+    expect(() =>
+      assertSameOrigin(
+        new Request("https://unconfigured.example/api/agents", {
+          headers: { origin: "https://unconfigured.example" },
+        }),
+      ),
+    ).toThrow();
+    expect(() =>
+      assertSameOrigin(
+        new Request("http://internal:3000/api/agents", {
+          headers: { origin: "http://localhost:3000" },
+        }),
+      ),
+    ).not.toThrow();
   });
   it("caps JSON bodies before parsing", async () => {
     const request = new Request("http://localhost:3000", {

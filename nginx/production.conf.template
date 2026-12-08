@@ -1,0 +1,53 @@
+resolver 127.0.0.11 valid=10s ipv6=off;
+upstream relay_app {
+    zone relay_app 64k;
+    server app:3000 resolve;
+}
+upstream relay_socket {
+    zone relay_socket 64k;
+    server websocket:3001 resolve;
+}
+map $http_upgrade $relay_upgrade {
+    default upgrade;
+    '' close;
+}
+map $uri $relay_frame_policy {
+    default DENY;
+    /widget "";
+}
+map $uri $relay_log_uri {
+    default $uri;
+    ~^/invite/ /invite/[redacted];
+}
+map $scheme $relay_hsts {
+    default "";
+    https "max-age=31536000";
+}
+log_format relay '$remote_addr "$request_method $relay_log_uri" $status $body_bytes_sent $request_time';
+access_log /dev/stdout relay;
+
+server {
+    listen 80 default_server;
+    server_name ${APP_HOST};
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/acme;
+        try_files $uri =404;
+    }
+    location / {
+        return 308 https://${APP_HOST}$request_uri;
+    }
+}
+server {
+    listen 443 ssl default_server;
+    server_name ${APP_HOST};
+    ssl_certificate /etc/letsencrypt/live/${APP_HOST}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${APP_HOST}/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    if ($host != ${APP_HOST}) { return 421; }
+    include /etc/nginx/relay-proxy.conf;
+}
+server {
+    listen 127.0.0.1:8081;
+    access_log off;
+    location = /health { proxy_pass http://relay_app/api/health; }
+}
