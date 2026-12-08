@@ -7,7 +7,12 @@ export default defineConfig({
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   test: {
     environment: "node",
-    env: { SMTP_URL: "", EMAIL_FROM: "" },
+    env: {
+      SMTP_URL: "",
+      EMAIL_FROM: "",
+      AUTH_SECRET: "integration-test-only-secret-12345678901234567890",
+      AUTH_URL: "http://localhost:3000",
+    },
     include: ["tests/integration/**/*.test.ts"],
     fileParallelism: false,
     testTimeout: 60000,

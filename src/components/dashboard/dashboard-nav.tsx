@@ -17,6 +17,15 @@ export function DashboardNav({ role }: { role: Role }) {
   const pathname = usePathname();
   const links = [
     { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
+    ...(can(role, "chat:test")
+      ? [
+          {
+            href: "/dashboard/test-chat",
+            label: "Test chat",
+            icon: MessageSquare,
+          },
+        ]
+      : []),
     ...(can(role, "knowledge:manage")
       ? [
           {

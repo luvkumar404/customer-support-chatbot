@@ -1,12 +1,20 @@
 import "dotenv/config";
 import { spawn } from "node:child_process";
 import { startEmbeddingFixture } from "./embedding-fixture.mjs";
+import { chatFixtureHandler } from "./chat-fixture.mjs";
 
-const fixture = await startEmbeddingFixture();
+const fixture = await startEmbeddingFixture(chatFixtureHandler());
 const env = {
   ...process.env,
   OPENAI_API_KEY: "test-only-fixture-key",
   OPENAI_BASE_URL: fixture.url,
+  OPENAI_CHAT_MODEL: "fixture-primary-down",
+  GOOGLE_GENERATIVE_AI_API_KEY: "test-only-google-fixture-key",
+  GOOGLE_GENERATIVE_AI_BASE_URL: fixture.url.replace(/\/v1$/, "/v1beta"),
+  GEMINI_CHAT_MODEL: "fixture-gemini",
+  CHAT_PROVIDER_ORDER: "openai,gemini",
+  RAG_SIMILARITY_THRESHOLD: "0.4",
+  AUTH_SECRET: "e2e-test-only-secret-12345678901234567890",
   QUEUE_PREFIX: `relay-e2e-${process.pid}`,
   WORKER_PORT: "3102",
   WORKER_CONCURRENCY: "2",

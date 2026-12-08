@@ -24,6 +24,7 @@ model Organization {
   memberships      Membership[]
   invitations      Invitation[]
   knowledgeSources KnowledgeSource[]
+  conversations    Conversation[]
 }
 
 enum KnowledgeSourceType {
@@ -95,12 +96,77 @@ model Chunk {
 }
 
 model User {
-  id           String       @id @default(cuid())
-  email        String       @unique
-  name         String
-  passwordHash String
-  createdAt    DateTime     @default(now())
-  memberships  Membership[]
+  id            String         @id @default(cuid())
+  email         String         @unique
+  name          String
+  passwordHash  String
+  createdAt     DateTime       @default(now())
+  memberships   Membership[]
+  conversations Conversation[]
+}
+
+enum ConversationStatus {
+  AI
+  WAITING_HUMAN
+  HUMAN
+  CLOSED
+}
+
+enum MessageRole {
+  CUSTOMER
+  AI
+  AGENT
+  SYSTEM
+}
+
+model Conversation {
+  id             String             @id @default(cuid())
+  organizationId String
+  createdById    String
+  status         ConversationStatus @default(AI)
+  turnId         String?
+  busyUntil      DateTime?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy      User               @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  messages       Message[]
+  usageEvents    UsageEvent[]
+
+  @@unique([id, organizationId])
+  @@index([organizationId, createdById, updatedAt])
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  organizationId String
+  conversationId String
+  position       Int
+  role           MessageRole
+  content        String
+  sources        Json         @default("[]")
+  tokens         Int?
+  createdAt      DateTime     @default(now())
+  conversation   Conversation @relation(fields: [conversationId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@unique([conversationId, position])
+  @@index([organizationId])
+}
+
+model UsageEvent {
+  id             String       @id @default(cuid())
+  organizationId String
+  conversationId String
+  type           String       @default("CHAT")
+  provider       String
+  model          String
+  tokensIn       Int?
+  tokensOut      Int?
+  latencyMs      Int
+  createdAt      DateTime     @default(now())
+  conversation   Conversation @relation(fields: [conversationId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
 }
 
 model Membership {

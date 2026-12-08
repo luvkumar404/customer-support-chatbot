@@ -2,11 +2,12 @@
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
 
-export async function startEmbeddingFixture() {
+export async function startEmbeddingFixture(extraHandler) {
   const seenFailures = new Set();
   let requests = 0;
   const server = createServer(async (request, response) => {
     if (request.method !== "POST" || request.url !== "/v1/embeddings") {
+      if (extraHandler) return extraHandler(request, response);
       response.writeHead(404).end();
       return;
     }
@@ -61,9 +62,11 @@ export async function startEmbeddingFixture() {
   return {
     url: `http://127.0.0.1:${server.address().port}/v1`,
     requests: () => requests,
-    close: () =>
-      new Promise((resolve, reject) =>
+    close: () => {
+      server.closeAllConnections();
+      return new Promise((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),
-      ),
+      );
+    },
   };
 }

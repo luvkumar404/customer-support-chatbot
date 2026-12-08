@@ -29,11 +29,14 @@
     "postinstall": "prisma generate"
   },
   "dependencies": {
+    "@ai-sdk/google": "^3.0.152",
+    "@ai-sdk/openai": "^3.0.147",
     "@aws-sdk/client-s3": "^3.1185.0",
     "@aws-sdk/s3-request-presigner": "^3.1185.0",
     "@prisma/adapter-pg": "^7.0.0",
     "@prisma/client": "^7.0.0",
     "@radix-ui/react-slot": "^1.2.3",
+    "ai": "^6.0.343",
     "bcryptjs": "^3.0.3",
     "bullmq": "^6.7.13",
     "class-variance-authority": "^0.7.1",

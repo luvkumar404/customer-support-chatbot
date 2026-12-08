@@ -48,7 +48,13 @@ export async function api<T>(handler: () => Promise<T>, status = 200) {
   const requestId = randomUUID();
   const headers = { "Cache-Control": "no-store", "X-Request-Id": requestId };
   try {
-    return Response.json(await handler(), { status, headers });
+    const result = await handler();
+    if (result instanceof Response) {
+      for (const [name, value] of Object.entries(headers))
+        result.headers.set(name, value);
+      return result;
+    }
+    return Response.json(result, { status, headers });
   } catch (error) {
     if (error instanceof AppError)
       return Response.json(

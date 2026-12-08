@@ -2,7 +2,7 @@
 
 A modular Next.js application for AI and human customer support, built in the gated phases described in [PRD.md](PRD.md).
 
-**Current scope: Phases 0–2.** The app supports authentication, tenant-isolated workspaces, invitations and roles, plus a knowledge base with direct document uploads, pasted text, background extraction, token-aware chunking, and OpenAI embeddings stored in pgvector. AI answers, the chat widget, live human handoff, tickets, and analytics are upcoming phases.
+**Current scope: Phases 0–3.** The app supports authentication, tenant-isolated workspaces, invitations and roles, knowledge ingestion, and an admin test chat with grounded, cited answers, SSE streaming, OpenAI/Gemini fallback, conversation history, and usage tracking. The embeddable widget, live human handoff, tickets, and analytics are upcoming phases.
 
 ## Local stack
 
@@ -69,7 +69,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Playwright starts the production build on port 3100, an independent worker, and an isolated HTTP embedding fixture. It covers authentication, invitations, role changes, tenant isolation, PDF upload → READY, reprocessing, failures, pasted text, and deletion. Integration tests use real S3-compatible storage, Redis/BullMQ, and PostgreSQL, with only the embedding HTTP provider replaced. SMTP is disabled and no automated test sends data to OpenAI.
+Playwright starts the production build on port 3100, an independent worker, and isolated HTTP embedding and LLM fixtures. It covers authentication, invitations, role changes, tenant isolation, PDF upload → READY, reprocessing, failures, pasted text, deletion, and chat streaming with citations, Gemini fallback, saved history, and access controls. Integration tests use real S3-compatible storage, Redis/BullMQ, and PostgreSQL, with embedding and LLM HTTP providers replaced. SMTP is disabled and no automated test sends data to OpenAI or Google. Integration and browser harnesses use explicit test-only authentication secrets.
 
 Integration and browser test commands automatically create and migrate a separate local database with an `_test` suffix. Set `TEST_DATABASE_URL` explicitly for remote test servers; it must differ from the application database. This isolates the background outbox from live workspace documents. Fixtures have unique IDs and cleanup removes only their own data and objects. Run integration and browser suites sequentially. GitHub Actions provisions disposable database, Redis, and storage services.
 
@@ -167,6 +167,39 @@ PostgreSQL source rows also act as a durable dispatch outbox, reconciled every f
 
 Knowledge APIs and pages require OWNER or ADMIN. Tenant IDs and object keys are always derived on the server. Unknown resources in another tenant return 404. The UI shows the latest 200 sources and refreshes their status while the page is open.
 
+## RAG chat
+
+Apply migrations with `npm run db:deploy`, start the app and worker, then open **Test chat** as an owner or admin. Add a knowledge source and wait for READY before asking a question. Set `OPENAI_API_KEY` for query embeddings and OpenAI generation; set `GOOGLE_GENERATIVE_AI_API_KEY` to enable Gemini fallback. Restart native processes after configuration changes. For Compose, rebuild the app for code changes and recreate it for configuration changes. No synthetic AI responses or embeddings are used outside test processes.
+
+The server embeds the question with recent question context, searches only the active workspace's current READY passages using cosine similarity, and excludes incompatible embedding models and deleted/reprocessing sources. Retrieval ranks the complete tenant/model subset for accurate top-k results; this exact pgvector search favors correctness for current workspace sizes over approximate HNSW acceleration. If no passage meets the threshold, the assistant offers human support without calling an LLM. This is a suggestion; live handoff is Phase 5.
+
+Generation uses the Vercel AI SDK with delimited, untrusted reference data and the last 12 persisted messages. Answers cite passage numbers like `[1]`; expandable source excerpts let admins inspect the evidence. Citations stored with the answer are restricted to retrieved passages referenced by number. Prompt hygiene and similarity thresholds reduce hallucinations but do not establish factual correctness; evaluate answers against your documents before exposing a public widget.
+
+The default provider order is OpenAI → Gemini. Admins can save an order per workspace in Test chat. Timeouts, connectivity failures, rate limits, 5xx responses, empty streams, and unconfigured providers can advance to the next provider before the first text token. Credential rejection and malformed requests fail without fallback. After text begins, a failure ends the answer instead of mixing providers. Each provider has a first-token timeout and a 60-second total limit; output and question lengths are bounded. An OpenAI generation outage can fall back to Gemini, but an outage of OpenAI **embeddings** still prevents document search.
+
+Completed question/answer pairs and their successful provider/model, token counts (nullable when unreported), and total latency are saved atomically. Below-threshold responses record provider `none` with no token usage. Cancelled or failed answers are discarded, so partial text never becomes future history. Usage records cover completed answers; failed or cancelled provider calls can still incur costs that these records do not include. A per-conversation lease prevents overlapping turns and expires after crashes. Test conversations are private to their creator inside the workspace; role changes apply on the next request. The page lists the latest 20 conversations and loads up to 100 messages per thread.
+
+| Variable                        | Default                  | Purpose                                                             |
+| ------------------------------- | ------------------------ | ------------------------------------------------------------------- |
+| `OPENAI_CHAT_MODEL`             | `gpt-4.1-mini`           | OpenAI chat model; override for your account                        |
+| `GOOGLE_GENERATIVE_AI_API_KEY`  | unset                    | Gemini API key                                                      |
+| `GOOGLE_GENERATIVE_AI_BASE_URL` | Google's v1beta endpoint | Optional Gemini endpoint override                                   |
+| `GEMINI_CHAT_MODEL`             | `gemini-3.8-flash`       | Gemini model; override for your account                             |
+| `CHAT_PROVIDER_ORDER`           | `openai,gemini`          | Default order when the organization has no saved setting            |
+| `CHAT_PROVIDER_TIMEOUT_MS`      | `10000`                  | First-text timeout per provider                                     |
+| `CHAT_MAX_OUTPUT_TOKENS`        | `1024`                   | Maximum answer tokens (64–2048)                                     |
+| `RAG_SIMILARITY_THRESHOLD`      | `0.4`                    | Minimum cosine similarity, from 0 to 1; tune against your documents |
+| `RAG_TOP_K`                     | `6`                      | Maximum retrieved passages (1–8)                                    |
+
+| Chat API                     | Method     | Purpose                                                                 |
+| ---------------------------- | ---------- | ----------------------------------------------------------------------- |
+| `/api/chat`                  | POST       | `{ question, conversationId? }`; admin/session-authenticated SSE answer |
+| `/api/chat`                  | GET        | List the creator's recent conversations                                 |
+| `/api/chat?conversationId=…` | GET        | Read a scoped conversation and persisted messages                       |
+| `/api/chat/settings`         | GET, PATCH | Read or save `{ providerOrder: ["openai", "gemini"] }`                  |
+
+POST emits JSON `data:` frames with `type: "meta"` (conversation ID and retrieved sources), `"delta"` (text), and `"done"` (persisted message ID, actual citations, provider, human-support suggestion). Treat `done` as the only successful completion. Streaming failures emit a sanitized `error` event; request validation/auth failures return normal JSON errors before SSE starts. Disconnects cancel generation and release the turn. Chat endpoints enforce same-origin mutations and OWNER/ADMIN access; public widget authentication and chat rate limiting arrive in Phase 4.
+
 ## Architecture
 
 - `src/app`: pages and thin REST Route Handlers.
@@ -177,8 +210,8 @@ Knowledge APIs and pages require OWNER or ADMIN. Tenant IDs and object keys are 
 - `prisma`: schema and checked-in SQL migrations; the initial migration installs pgvector.
 - `tests/unit`, `tests/integration`, `tests/e2e`: Vitest and Playwright.
 
-Providers, RAG modules, queues, workers, and the Socket.IO process are reserved in the structure for their respective phases. These will remain independent Node processes in this repository; no Express server or monorepo tooling is introduced.
+LLM, embedding and storage providers, RAG modules, queues, and workers live in their own modules. The Socket.IO process remains reserved for Phase 5. Background workers and WebSockets remain independent Node processes in this repository; no Express server or monorepo tooling is introduced.
 
 ## Phase gate
 
-Before Phase 3, verify PDF upload → READY with stored 1536-dimensional vectors, passing tenant/RBAC tests, and the browser suite. Phase 3 introduces retrieval, grounded AI answers, streaming, and provider fallback. This development stack is not a production deployment; account recovery, email ownership verification for self-registered owners, production proxying, TLS, backups, and EC2 delivery remain future work.
+The Phase 2 gate verifies PDF upload → READY with stored 1536-dimensional vectors, tenant/RBAC tests, and the browser suite. Phase 3 tests exercise retrieval relevance and thresholds, tenant/model/source filtering, both SDK streaming protocols, primary-provider failure, citations, history, usage records, and concurrency/cancellation. Automated providers are local fixtures; live provider quality and latency require configured API keys and a manual check in Test chat. Before Phase 4, run all checks and verify a live grounded answer plus fallback with your configured models. This development stack is not a production deployment; account recovery, email ownership verification for self-registered owners, production proxying, TLS, backups, and EC2 delivery remain future work.
