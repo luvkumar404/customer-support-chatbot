@@ -27,6 +27,21 @@ model Organization {
   conversations    Conversation[]
   customers        Customer[]
   tickets          Ticket[]
+  analyticsReports AnalyticsReport[]
+}
+
+model AnalyticsReport {
+  id             String       @id @default(cuid())
+  organizationId String
+  from           String
+  to             String
+  requestedAt    DateTime     @default(now())
+  generatedAt    DateTime?
+  payload        Json?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, from, to])
+  @@index([requestedAt])
 }
 
 enum KnowledgeSourceType {
@@ -128,6 +143,13 @@ model Conversation {
   customerId      String?
   assignedAgentId String?
   handoffAt       DateTime?
+  firstHandoffAt  DateTime?
+  firstResponseAt DateTime?
+  closedAt        DateTime?
+  resolutionMode  String?
+  csatScore       Int?
+  csatComment     String?
+  csatAt          DateTime?
   handoffReason   String?
   failedAnswers   Int                @default(0)
   status          ConversationStatus @default(AI)
@@ -149,6 +171,8 @@ model Conversation {
   @@index([organizationId, createdById, updatedAt])
   @@index([organizationId, customerId, updatedAt])
   @@index([organizationId, status, assignedAgentId])
+  @@index([organizationId, createdAt], map: "Conversation_analytics_idx")
+  @@index([organizationId, csatAt], map: "Conversation_csat_idx")
 }
 
 model Customer {
@@ -194,6 +218,7 @@ model UsageEvent {
   tokensIn       Int?
   tokensOut      Int?
   latencyMs      Int
+  costUsd        Decimal?     @db.Decimal(18, 10)
   createdAt      DateTime     @default(now())
   conversation   Conversation @relation(fields: [conversationId, organizationId], references: [id, organizationId], onDelete: Cascade)
 

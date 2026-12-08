@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { estimateUsageCost } from "@/lib/usage-cost";
 import { Prisma } from "@/generated/prisma/client";
 import { TenantRepository } from "@/server/repositories/tenant.repository";
 import { AppError } from "@/lib/errors";
@@ -153,6 +154,12 @@ export class ChatRepository extends TenantRepository {
           tokensIn: data.tokensIn,
           tokensOut: data.tokensOut,
           latencyMs: data.latencyMs,
+          costUsd: estimateUsageCost(
+            data.provider,
+            data.model,
+            data.tokensIn,
+            data.tokensOut,
+          ),
         },
       });
       const conversation = await tx.conversation.findFirst({
@@ -160,6 +167,10 @@ export class ChatRepository extends TenantRepository {
         select: { customerId: true },
       });
       if (conversation?.customerId) {
+        await tx.conversation.updateMany({
+          where: this.scope({ id: turn.id, firstResponseAt: null }),
+          data: { firstResponseAt: message.createdAt },
+        });
         await tx.conversation.updateMany({
           where: this.scope({ id: turn.id }),
           data: {

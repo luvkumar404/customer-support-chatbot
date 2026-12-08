@@ -23,6 +23,9 @@ export function DashboardNav({ role }: { role: Role }) {
       icon: MessageSquare,
     },
     { href: "/dashboard/tickets", label: "Tickets", icon: Ticket },
+    ...(can(role, "analytics:read")
+      ? [{ href: "/dashboard/analytics", label: "Analytics", icon: BarChart3 }]
+      : []),
     ...(can(role, "organization:update")
       ? [
           {
@@ -76,21 +79,6 @@ export function DashboardNav({ role }: { role: Role }) {
           {label}
         </Link>
       ))}
-      <div className="mb-3 mt-8 px-3 text-[10px] font-semibold uppercase tracking-widest text-white/40">
-        Coming next
-      </div>
-      {[{ label: "Analytics", icon: BarChart3 }].map(
-        ({ label, icon: Icon }) => (
-          <span
-            key={label}
-            aria-disabled="true"
-            className="flex items-center gap-3 px-3 py-2.5 text-sm text-white/30"
-          >
-            <Icon size={17} />
-            {label}
-          </span>
-        ),
-      )}
     </nav>
   );
 }

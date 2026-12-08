@@ -58,6 +58,7 @@
     "react-dom": "^19.2.0",
     "socket.io": "^4.8.4",
     "socket.io-client": "^4.8.4",
+    "swagger-ui-dist": "^5.36.0",
     "tailwind-merge": "^3.4.0",
     "tsx": "^4.23.15",
     "yauzl": "^3.4.0",

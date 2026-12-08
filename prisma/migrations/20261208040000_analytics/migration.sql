@@ -1,0 +1,10 @@
+ALTER TABLE "Conversation" ADD COLUMN "firstHandoffAt" TIMESTAMP(3), ADD COLUMN "firstResponseAt" TIMESTAMP(3), ADD COLUMN "closedAt" TIMESTAMP(3), ADD COLUMN "resolutionMode" TEXT, ADD COLUMN "csatScore" INTEGER, ADD COLUMN "csatComment" TEXT, ADD COLUMN "csatAt" TIMESTAMP(3);
+ALTER TABLE "Conversation" ADD CONSTRAINT "Conversation_csat_check" CHECK ("csatScore" BETWEEN 1 AND 5 AND "status" = 'CLOSED' OR "csatScore" IS NULL);
+ALTER TABLE "UsageEvent" ADD COLUMN "costUsd" DECIMAL(18,10);
+UPDATE "Conversation" c SET "firstResponseAt" = (SELECT min("createdAt") FROM "Message" m WHERE m."conversationId" = c.id AND m.role IN ('AI','AGENT')), "firstHandoffAt" = c."handoffAt";
+UPDATE "Conversation" c SET "closedAt" = (SELECT max("createdAt") FROM "Message" m WHERE m."conversationId" = c.id AND m.role = 'SYSTEM' AND m.content = 'This conversation has been closed.'), "resolutionMode" = 'HUMAN' WHERE c.status = 'CLOSED';
+CREATE TABLE "AnalyticsReport" ("id" TEXT PRIMARY KEY, "organizationId" TEXT NOT NULL REFERENCES "Organization"("id") ON DELETE CASCADE, "from" TEXT NOT NULL, "to" TEXT NOT NULL, "requestedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "generatedAt" TIMESTAMP(3), "payload" JSONB);
+CREATE UNIQUE INDEX "AnalyticsReport_organizationId_from_to_key" ON "AnalyticsReport"("organizationId", "from", "to");
+CREATE INDEX "AnalyticsReport_requestedAt_idx" ON "AnalyticsReport"("requestedAt");
+CREATE INDEX "Conversation_analytics_idx" ON "Conversation"("organizationId", "createdAt");
+CREATE INDEX "Conversation_csat_idx" ON "Conversation"("organizationId", "csatAt");

@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { dispatchAnalyticsReports } from "./analytics.worker";
 import { createServer } from "node:http";
 import { getKnowledgeEnv } from "@/lib/knowledge-env";
 import { getPrisma } from "@/lib/prisma";
@@ -21,6 +22,7 @@ const dispatch = async () => {
   dispatching = true;
   try {
     await dispatchKnowledgeJobs();
+    await dispatchAnalyticsReports();
   } catch {
     logger.warn(
       { dependency: "knowledge-dispatch" },

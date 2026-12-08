@@ -1,10 +1,14 @@
 "use client";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { signIn } from "next-auth/react";
 import Link from "next/link";
 import { ArrowRight, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+
+const subscribe = () => () => {};
+const clientReady = () => true;
+const serverReady = () => false;
 
 export function AuthForm({
   mode,
@@ -16,6 +20,7 @@ export function AuthForm({
   token?: string;
 }) {
   const router = useRouter();
+  const ready = useSyncExternalStore(subscribe, clientReady, serverReady);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [created, setCreated] = useState(false);
@@ -75,7 +80,7 @@ export function AuthForm({
     }
   }
   return (
-    <form onSubmit={submit} className="space-y-5">
+    <form method="post" onSubmit={submit} className="space-y-5">
       {mode !== "login" && (
         <label className="form-label">
           Full name
@@ -155,7 +160,7 @@ export function AuthForm({
           </Link>
         </Button>
       ) : (
-        <Button className="w-full" type="submit" disabled={pending}>
+        <Button className="w-full" type="submit" disabled={!ready || pending}>
           {pending && <Loader2 size={16} className="animate-spin" />}
           {pending
             ? "Please wait…"

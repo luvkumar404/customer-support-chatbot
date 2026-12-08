@@ -128,6 +128,15 @@ test("customer requests a human, an online agent replies, history reloads, and t
       frame.getByText("Conversation closed", { exact: true }),
     ).toBeVisible();
     await expect(frame.getByLabel("Your question")).toBeDisabled();
+    await frame
+      .getByLabel("How was your support experience?")
+      .selectOption("4");
+    await frame.getByLabel("Comment (optional)").fill("The agent helped me.");
+    await frame.getByRole("button", { name: "Send feedback" }).click();
+    await expect(frame.getByText("Thank you for your feedback.")).toBeVisible();
+    await customer.reload();
+    await customer.getByRole("button", { name: "Open support chat" }).click();
+    await expect(frame.getByText("Thank you for your feedback.")).toBeVisible();
     await page
       .getByLabel("Availability", { exact: true })
       .selectOption("OFFLINE");

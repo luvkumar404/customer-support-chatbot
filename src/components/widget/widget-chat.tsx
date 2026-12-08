@@ -9,6 +9,7 @@ import type { WidgetSettings } from "@/schemas/widget";
 import { useCustomerLive } from "@/hooks/use-customer-live";
 import type { LiveSnapshot, LiveStatus } from "@/types/live";
 import { ContactForm } from "@/components/widget/contact-form";
+import { CsatForm } from "@/components/widget/csat-form";
 type Appearance = Pick<
   WidgetSettings,
   "title" | "welcomeMessage" | "brandColor" | "position"
@@ -302,6 +303,42 @@ export function WidgetChat({
         />
       </div>
       <footer className="space-y-3 border-t p-4">
+        {status === "CLOSED" && token && conversationId && (
+          <CsatForm
+            key={conversationId}
+            token={token}
+            conversationId={conversationId}
+          />
+        )}
+        {status === "AI" && conversationId && !pending && (
+          <button
+            type="button"
+            className="text-xs underline"
+            onClick={async () => {
+              try {
+                const r = await fetch("/api/widget/close", {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/json",
+                    Authorization: `Bearer ${token}`,
+                  },
+                  body: JSON.stringify({ conversationId }),
+                });
+                const d = await r.json();
+                if (!r.ok) throw new Error(d.error);
+                setStatus("CLOSED");
+              } catch (e) {
+                setError(
+                  e instanceof Error
+                    ? e.message
+                    : "Could not close conversation.",
+                );
+              }
+            }}
+          >
+            End conversation
+          </button>
+        )}
         {live.typing && (
           <p className="text-xs text-muted-foreground">
             Support agent is typing...

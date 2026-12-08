@@ -29,6 +29,11 @@ export class LiveRepository extends TenantRepository {
     const position = await tx.message.count({
       where: this.scope({ conversationId: id }),
     });
+    if (role === "AGENT")
+      await tx.conversation.updateMany({
+        where: this.scope({ id, firstResponseAt: null }),
+        data: { firstResponseAt: new Date() },
+      });
     return tx.message.create({
       data: {
         organizationId: this.organizationId,
@@ -163,6 +168,7 @@ export class LiveRepository extends TenantRepository {
         data: {
           status: "WAITING_HUMAN",
           handoffAt: new Date(),
+          firstHandoffAt: c.firstHandoffAt ?? new Date(),
           handoffReason: c.handoffReason ?? "repeated_failed_answers",
           assignedAgentId: null,
           turnId: null,
@@ -294,6 +300,7 @@ export class LiveRepository extends TenantRepository {
             data: {
               status: "WAITING_HUMAN",
               handoffAt: new Date(),
+              firstHandoffAt: c.firstHandoffAt ?? new Date(),
               handoffReason: reason,
               assignedAgentId: null,
               turnId: null,
@@ -421,6 +428,9 @@ export class LiveRepository extends TenantRepository {
           },
           data: {
             status: action === "close" ? "CLOSED" : "AI",
+            ...(action === "close"
+              ? { closedAt: new Date(), resolutionMode: "HUMAN" }
+              : {}),
             assignedAgentId: null,
             failedAnswers: 0,
             turnId: null,
